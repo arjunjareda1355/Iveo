@@ -494,6 +494,7 @@ export const AppearanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (prevStack.length === 0) return;
     const target = prevStack.pop()!;
     const currentSnapshot = cloneAppearance(draftRef.current);
+    hasLocalEditsRef.current = true;
     setUndoStack(prevStack);
     setRedoStack((r) => [currentSnapshot, ...r].slice(0, 20));
     setDraft(target);
@@ -506,6 +507,7 @@ export const AppearanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (redoStack.length === 0) return;
     const [target, ...rest] = redoStack;
     const currentSnapshot = cloneAppearance(draftRef.current);
+    hasLocalEditsRef.current = true;
     setRedoStack(rest);
     setUndoStack((u) => [...u, currentSnapshot].slice(-20));
     setDraft(target);
@@ -1281,6 +1283,10 @@ export const AppearanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   return <AppearanceContext.Provider value={value}>{children}</AppearanceContext.Provider>;
 };
+
+export function useOptionalAppearance(): AppearanceContextValue | null {
+  return useContext(AppearanceContext);
+}
 
 export function useAppearance(): AppearanceContextValue {
   const ctx = useContext(AppearanceContext);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Search,
@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   AlertTriangle,
   XCircle,
-  Globe,
   ExternalLink,
   ArrowLeft,
   ShieldCheck,
@@ -14,9 +13,6 @@ import {
   Activity,
   CreditCard,
   ChevronDown,
-  Upload,
-  Trash2,
-  Send,
 } from 'lucide-react';
 import { Logo } from '../components/ui/Logo';
 import { Card } from '../components/ui/Card';
@@ -27,10 +23,6 @@ import { isOwnerEmail } from '../lib/plan';
 import { usePageMeta } from '../hooks/usePageMeta';
 import { useToast } from '../components/ui/Toast';
 import { buildAuthHeaders } from '../lib/clerkTokenBridge';
-import {
-  validateGscPropertyUrlInput,
-  validateGscServiceAccountJsonInput,
-} from '../lib/gscClientValidation';
 
 interface ValidationResult {
   username: string;
@@ -140,30 +132,6 @@ interface SeoHealthReport {
   };
 }
 
-interface UserSeoOverview {
-  username: string;
-  isAdmin: boolean;
-  canonicalDomain: string;
-  validation: ValidationResult;
-  sitemapIncluded: boolean;
-  sitemapUrl: string;
-  engines: {
-    gscActive: boolean;
-    bingActive: boolean;
-    indexNowActive: boolean;
-  };
-  events: Array<{
-    id: string;
-    at: string;
-    type: string;
-    provider: string;
-    targetUrl: string;
-    httpStatus: number | null;
-    outcome: string;
-    detail?: string;
-  }>;
-}
-
 const AccordionSection: React.FC<{
   title: string;
   icon: React.ReactNode;
@@ -242,10 +210,6 @@ export const SeoAdminPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [isRegenerating, setIsRegenerating] = useState(false);
 
-  // User-scoped state
-  const [userOverview, setUserOverview] = useState<UserSeoOverview | null>(null);
-  const [isUserPinging, setIsUserPinging] = useState(false);
-
   // Shared validator state
   const [inspectUsername, setInspectUsername] = useState('');
   const [validating, setValidating] = useState(false);
@@ -254,21 +218,10 @@ export const SeoAdminPage: React.FC = () => {
 
   // Accordion open state (only Validator open by default per W4.4)
   const [openValidator, setOpenValidator] = useState(true);
-  const [openIntegrations, setOpenIntegrations] = useState(false);
   const [openSitemaps, setOpenSitemaps] = useState(false);
   const [openAudit, setOpenAudit] = useState(false);
   const [openBilling, setOpenBilling] = useState(false);
   const [showAllEvents, setShowAllEvents] = useState(false);
-
-  // GSC config form state (admin only)
-  const [showGscForm, setShowGscForm] = useState(false);
-  const [gscJsonInput, setGscJsonInput] = useState('');
-  const [gscPropertyInput, setGscPropertyInput] = useState('');
-  const [gscSaving, setGscSaving] = useState(false);
-  const [gscTesting, setGscTesting] = useState(false);
-  const [gscRemoving, setGscRemoving] = useState(false);
-  const [gscFormError, setGscFormError] = useState<string | null>(null);
-  const [gscTestFeedback, setGscTestFeedback] = useState<any>(null);
 
   // Audit search + pagination (admin)
   const [auditQuery, setAuditQuery] = useState('');
@@ -308,67 +261,23 @@ export const SeoAdminPage: React.FC = () => {
           return;
         }
         setReport(data.report);
-        if (data.report.searchEngines?.gscSiteUrl && !gscPropertyInput) {
-          setGscPropertyInput(data.report.searchEngines.gscSiteUrl);
-        }
       } catch {
         setError('Failed to fetch SEO report.');
       } finally {
         setLoading(false);
       }
     },
-    [isAdmin, adminEmail, auditQuery, auditPage, buildRequestHeaders, gscPropertyInput]
+    [isAdmin, adminEmail, auditQuery, auditPage, buildRequestHeaders]
   );
-
-  const loadUserOverview = useCallback(async () => {
-    if (!isSignedIn || isAdmin) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const headers = await buildRequestHeaders();
-      const targetParam = session.username
-        ? `?u=${encodeURIComponent(session.username)}`
-        : '';
-      const res = await fetch(`/api/seo/me/overview${targetParam}`, {
-        headers,
-        cache: 'no-store',
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.ok || !data.overview) {
-        setError(data?.message || 'Unable to load SEO status for your profile.');
-        return;
-      }
-      setUserOverview(data.overview);
-      setValidation(data.overview.validation);
-    } catch {
-      setError('Failed to load your SEO status.');
-    } finally {
-      setLoading(false);
-    }
-  }, [isSignedIn, isAdmin, session.username, buildRequestHeaders]);
 
   useEffect(() => {
     if (!session.isLoaded) return;
-    if (!isSignedIn) {
+    if (!isSignedIn || !isAdmin) {
       setLoading(false);
       return;
     }
-    if (isAdmin) {
-      loadAdminReport();
-    } else {
-      loadUserOverview();
-    }
-  }, [session.isLoaded, isSignedIn, isAdmin, loadAdminReport, loadUserOverview]);
-
-  const gscValidation = useMemo(() => {
-    const propCheck = validateGscPropertyUrlInput(gscPropertyInput);
-    if (!propCheck.valid) return { valid: false, error: propCheck.error };
-    if (!gscJsonInput.trim()) {
-      return { valid: false, error: null };
-    }
-    const jsonCheck = validateGscServiceAccountJsonInput(gscJsonInput);
-    return { valid: jsonCheck.valid, error: jsonCheck.error };
-  }, [gscJsonInput, gscPropertyInput]);
+    loadAdminReport();
+  }, [session.isLoaded, isSignedIn, isAdmin, loadAdminReport]);
 
   const handleRegenerate = async () => {
     if (!adminEmail) return;
@@ -400,18 +309,15 @@ export const SeoAdminPage: React.FC = () => {
 
   const handleValidateProfile = async (e?: React.FormEvent, targetOverride?: string) => {
     if (e) e.preventDefault();
-    const target = isAdmin
-      ? (targetOverride ?? inspectUsername).trim().replace(/^@+/, '')
-      : userOverview?.username || session.username || '';
+    if (!isAdmin) return;
+    const target = (targetOverride ?? inspectUsername).trim().replace(/^@+/, '');
     if (!target) return;
 
     setValidating(true);
     setGscResult(null);
     try {
       const headers = await buildRequestHeaders();
-      const url = isAdmin
-        ? `/api/seo/admin/validate?u=${encodeURIComponent(target)}&adminEmail=${encodeURIComponent(adminEmail)}`
-        : `/api/seo/me/validate?u=${encodeURIComponent(target)}`;
+      const url = `/api/seo/admin/validate?u=${encodeURIComponent(target)}&adminEmail=${encodeURIComponent(adminEmail)}`;
       const res = await fetch(url, { headers, cache: 'no-store' });
       const data = await res.json().catch(() => null);
       if (res.ok && data?.ok && data.validation) {
@@ -427,16 +333,13 @@ export const SeoAdminPage: React.FC = () => {
   };
 
   const handleInspectGsc = async () => {
-    const target = isAdmin
-      ? inspectUsername.trim().replace(/^@+/, '')
-      : userOverview?.username || session.username || '';
+    if (!isAdmin) return;
+    const target = inspectUsername.trim().replace(/^@+/, '');
     if (!target) return;
     setValidating(true);
     try {
       const headers = await buildRequestHeaders({ 'Content-Type': 'application/json' });
-      const url = isAdmin
-        ? `/api/seo/admin/inspect?adminEmail=${encodeURIComponent(adminEmail)}`
-        : '/api/seo/me/inspect';
+      const url = `/api/seo/admin/inspect?adminEmail=${encodeURIComponent(adminEmail)}`;
       const res = await fetch(url, {
         method: 'POST',
         headers,
@@ -453,147 +356,6 @@ export const SeoAdminPage: React.FC = () => {
       showToast('Inspection failed');
     } finally {
       setValidating(false);
-    }
-  };
-
-  const handleCreatorSubmitPing = async () => {
-    const target = userOverview?.username || session.username || '';
-    if (!target) return;
-    setIsUserPinging(true);
-    try {
-      const headers = await buildRequestHeaders({ 'Content-Type': 'application/json' });
-      const res = await fetch('/api/seo/me/submit', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ username: target }),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.ok) {
-        showToast(data?.message || 'Could not submit URL right now');
-        return;
-      }
-      showToast(`Submitted @${target} to search engines`);
-      await loadUserOverview();
-    } catch {
-      showToast('Network error submitting URL');
-    } finally {
-      setIsUserPinging(false);
-    }
-  };
-
-  const handleGscFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    if (file.size > 20 * 1024) {
-      setGscFormError('Selected file exceeds 20 KB limit.');
-      return;
-    }
-    try {
-      const text = await file.text();
-      setGscJsonInput(text);
-      const check = validateGscServiceAccountJsonInput(text);
-      setGscFormError(check.valid ? null : check.error);
-    } catch {
-      setGscFormError('Could not read uploaded JSON file.');
-    }
-  };
-
-  const handleSaveAndTestGsc = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!isAdmin || !gscValidation.valid) return;
-    setGscSaving(true);
-    setGscFormError(null);
-    setGscTestFeedback(null);
-    try {
-      const headers = await buildRequestHeaders({ 'Content-Type': 'application/json' });
-      const res = await fetch(
-        `/api/seo/admin/gsc-config?adminEmail=${encodeURIComponent(adminEmail)}`,
-        {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            rawJson: gscJsonInput.trim(),
-            propertyUrl: gscPropertyInput.trim() || undefined,
-            test: true,
-          }),
-        }
-      );
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.ok) {
-        setGscFormError(data?.error || data?.message || 'Failed to save GSC credentials.');
-        return;
-      }
-      setGscJsonInput('');
-      setShowGscForm(false);
-      if (data.connection) {
-        setGscTestFeedback(data.connection);
-      }
-      showToast(
-        data.connection?.ok
-          ? `GSC Connected (${data.connection.matchedProperty})`
-          : 'GSC key saved & encrypted'
-      );
-      await loadAdminReport();
-    } catch {
-      setGscFormError('Network error saving GSC credentials.');
-    } finally {
-      setGscSaving(false);
-    }
-  };
-
-  const handleTestGsc = async () => {
-    if (!isAdmin) return;
-    setGscTesting(true);
-    setGscTestFeedback(null);
-    try {
-      const headers = await buildRequestHeaders({ 'Content-Type': 'application/json' });
-      const res = await fetch(
-        `/api/seo/admin/gsc-test?adminEmail=${encodeURIComponent(adminEmail)}`,
-        { method: 'POST', headers }
-      );
-      const data = await res.json().catch(() => null);
-      if (data?.connection) {
-        setGscTestFeedback(data.connection);
-        showToast(
-          data.connection.ok
-            ? `GSC Connected (${data.connection.matchedProperty})`
-            : data.connection.error || 'GSC connection check finished'
-        );
-      } else {
-        showToast(data?.error || 'Could not run GSC connection test');
-      }
-      await loadAdminReport();
-    } catch {
-      showToast('Failed to test GSC connection');
-    } finally {
-      setGscTesting(false);
-    }
-  };
-
-  const handleRemoveGscKey = async () => {
-    if (!isAdmin) return;
-    setGscRemoving(true);
-    setGscTestFeedback(null);
-    try {
-      const headers = await buildRequestHeaders();
-      const res = await fetch(
-        `/api/seo/admin/gsc-config?adminEmail=${encodeURIComponent(adminEmail)}`,
-        { method: 'DELETE', headers }
-      );
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.ok) {
-        showToast(data?.error || 'Could not remove GSC key');
-        return;
-      }
-      setShowGscForm(false);
-      setGscJsonInput('');
-      showToast('Stored GSC key removed');
-      await loadAdminReport();
-    } catch {
-      showToast('Failed to remove GSC key');
-    } finally {
-      setGscRemoving(false);
     }
   };
 
@@ -740,281 +502,30 @@ export const SeoAdminPage: React.FC = () => {
     );
   }
 
-  // Non-admin Creator View (strictly scoped to caller's own @username)
+  // Strict owner-only access guard for SEO Health Console
   if (!isAdmin) {
-    const activeValidation = validation || userOverview?.validation || null;
-    const creatorEvents = userOverview?.events || [];
-    const shownEvents = showAllEvents ? creatorEvents : creatorEvents.slice(0, 5);
-
     return (
-      <div className="min-h-screen bg-bg text-ink flex flex-col overflow-x-hidden">
-        <header className="sticky top-0 z-30 min-h-14 py-2 border-b border-border bg-surface">
-          <Container className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Logo tone="light" size="md" compactMobile />
-              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-surface-2 border border-border text-[11px] font-mono text-muted truncate">
-                Search Console · @{userOverview?.username || session.username || 'profile'}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={handleCreatorSubmitPing}
-                disabled={isUserPinging || loading || !userOverview?.username}
-                className="gap-1.5 !h-7 !min-h-0 !px-2.5 !text-[12px] !rounded-[7px]"
-              >
-                <Send size={12} />
-                <span>{isUserPinging ? 'Submitting...' : 'Ping Search'}</span>
-              </Button>
-              <Button
-                as={Link}
-                to="/dashboard/settings"
-                variant="ghost"
-                size="sm"
-                className="gap-1 !h-7 !min-h-0 !px-2.5 !text-[12px] !rounded-[7px]"
-              >
-                <ArrowLeft size={12} />
-                <span>Dashboard</span>
-              </Button>
-            </div>
-          </Container>
-        </header>
-
-        <main className="flex-1 py-6 sm:py-8">
-          <Container className="flex flex-col gap-4 max-w-[920px]">
-            {loading ? (
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                {[0, 1, 2, 3].map((i) => (
-                  <Card key={i} className="h-20 animate-pulse bg-surface">
-                    <div className="h-full w-full" />
-                  </Card>
-                ))}
-              </div>
-            ) : error ? (
-              <Card className="p-5 text-[14px] text-red-600">{error}</Card>
-            ) : userOverview ? (
-              <>
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                  <Card className="p-3.5 flex flex-col gap-0.5 min-w-0">
-                    <span className="text-[11px] font-medium text-muted uppercase tracking-wider truncate">
-                      Indexability
-                    </span>
-                    <span className="text-[18px] font-semibold text-ink truncate">
-                      {userOverview.validation.indexable ? 'Indexable' : 'Excluded'}
-                    </span>
-                    <span className="text-[11.5px] text-muted truncate">
-                      {userOverview.validation.reason}
-                    </span>
-                  </Card>
-
-                  <Card className="p-3.5 flex flex-col gap-0.5 min-w-0">
-                    <span className="text-[11px] font-medium text-muted uppercase tracking-wider truncate">
-                      HTTP / Robots
-                    </span>
-                    <span className="text-[18px] font-semibold text-ink truncate">
-                      HTTP {userOverview.validation.httpStatus}
-                    </span>
-                    <span className="text-[11.5px] font-mono text-muted truncate">
-                      {userOverview.validation.robotsDirective || 'index, follow'}
-                    </span>
-                  </Card>
-
-                  <Card className="p-3.5 flex flex-col gap-0.5 min-w-0">
-                    <span className="text-[11px] font-medium text-muted uppercase tracking-wider truncate">
-                      Sitemap
-                    </span>
-                    <span className="text-[18px] font-semibold text-ink truncate">
-                      {userOverview.sitemapIncluded ? 'Included' : 'Not listed'}
-                    </span>
-                    <a
-                      href={userOverview.sitemapUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[11.5px] text-ink underline underline-offset-2 inline-flex items-center gap-1 truncate"
-                    >
-                      <span>Profiles XML</span>
-                      <ExternalLink size={10} />
-                    </a>
-                  </Card>
-
-                  <Card className="p-3.5 flex flex-col gap-0.5 min-w-0">
-                    <span className="text-[11px] font-medium text-muted uppercase tracking-wider truncate">
-                      Instant Indexing
-                    </span>
-                    <span className="text-[18px] font-semibold text-ink truncate">
-                      {userOverview.engines.indexNowActive || userOverview.engines.bingActive
-                        ? 'Active'
-                        : 'Ready'}
-                    </span>
-                    <span className="text-[11.5px] text-muted truncate">
-                      {[
-                        userOverview.engines.gscActive ? 'GSC' : null,
-                        userOverview.engines.bingActive ? 'Bing' : null,
-                        userOverview.engines.indexNowActive ? 'IndexNow' : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ') || 'Local SEO'}
-                    </span>
-                  </Card>
-                </div>
-
-                <AccordionSection
-                  title={`Profile SEO Preview (@${userOverview.username})`}
-                  icon={<Search size={16} />}
-                  statusText={
-                    activeValidation?.indexable ? 'Indexable' : activeValidation?.reason || ''
-                  }
-                  statusTone={activeValidation?.indexable ? 'ok' : 'warn'}
-                  open={openValidator}
-                  onToggle={() => setOpenValidator((v) => !v)}
-                >
-                  <div className="flex flex-col gap-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        type="button"
-                        variant="primary"
-                        size="sm"
-                        onClick={() => handleValidateProfile()}
-                        disabled={validating}
-                        className="!h-8 !min-h-0 !px-3 !text-[12px] !rounded-[7px]"
-                      >
-                        {validating ? 'Checking...' : 'Validate My SEO'}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        onClick={handleInspectGsc}
-                        disabled={validating}
-                        className="!h-8 !min-h-0 !px-3 !text-[12px] !rounded-[7px]"
-                      >
-                        GSC Inspect
-                      </Button>
-                    </div>
-
-                    {activeValidation?.title && (
-                      <div className="p-3.5 rounded-xl border border-border bg-white dark:bg-neutral-950 min-w-0">
-                        <span className="text-[11px] font-mono text-muted block mb-1">
-                          Google Search Snippet Preview
-                        </span>
-                        <div className="text-[12px] text-[#202124] dark:text-neutral-300 truncate">
-                          {activeValidation.canonical}
-                        </div>
-                        <div className="text-[16px] text-[#1a0dab] dark:text-blue-400 font-medium leading-snug mt-0.5 break-words">
-                          {activeValidation.title}
-                        </div>
-                        <p className="text-[12.5px] text-[#4d5156] dark:text-neutral-400 mt-1 leading-snug break-words">
-                          {activeValidation.description}
-                        </p>
-                      </div>
-                    )}
-
-                    {activeValidation && activeValidation.issues.length > 0 && (
-                      <ul className="flex flex-col gap-1.5">
-                        {activeValidation.issues.map((issue, idx) => (
-                          <li
-                            key={`${issue.code}-${idx}`}
-                            className="text-[12px] flex items-start gap-2 text-muted"
-                          >
-                            {issue.severity === 'error' ? (
-                              <XCircle size={14} className="text-red-500 shrink-0 mt-0.5" />
-                            ) : (
-                              <AlertTriangle size={14} className="text-amber-500 shrink-0 mt-0.5" />
-                            )}
-                            <span>{issue.message}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-
-                    {gscResult && (
-                      <div className="p-3 rounded-lg bg-surface-2 border border-border text-[12px]">
-                        <span className="font-semibold text-ink block">
-                          Google Search Console Status:
-                        </span>
-                        <span className={gscResult.configured && !gscResult.ok ? 'text-red-600' : 'text-muted'}>
-                          {!gscResult.configured
-                            ? gscResult.error || 'Local validation active (GSC inspection unavailable).'
-                            : gscResult.ok
-                              ? `${gscResult.verdict || gscResult.coverageState || 'Inspected'}${gscResult.lastCrawlTime ? ` · Last crawl: ${gscResult.lastCrawlTime}` : ''}`
-                              : gscResult.error || 'Google Search Console inspection failed'}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                </AccordionSection>
-
-                <AccordionSection
-                  title="Your Recent Submission Events"
-                  icon={<Activity size={16} />}
-                  statusText={`${creatorEvents.length} events`}
-                  open={openSitemaps}
-                  onToggle={() => setOpenSitemaps((v) => !v)}
-                >
-                  {creatorEvents.length === 0 ? (
-                    <p className="text-[12.5px] text-muted">
-                      No indexing events recorded yet for @{userOverview.username}. Click &ldquo;Ping Search&rdquo; after updating your profile or links.
-                    </p>
-                  ) : (
-                    <div className="flex flex-col gap-2">
-                      {shownEvents.map((ev) => (
-                        <div
-                          key={ev.id}
-                          className="flex items-center justify-between gap-2 text-[12px] py-1 border-b border-border/50 last:border-b-0 min-w-0"
-                        >
-                          <div className="min-w-0">
-                            <span className="font-mono text-ink mr-2">
-                              {ev.provider}:{ev.type}
-                            </span>
-                            {ev.detail && <span className="text-muted truncate">{ev.detail}</span>}
-                          </div>
-                          <span className="text-[11px] font-mono text-muted shrink-0">
-                            {ev.outcome} · {ev.at.slice(0, 10)}
-                          </span>
-                        </div>
-                      ))}
-                      {creatorEvents.length > 5 && (
-                        <button
-                          type="button"
-                          onClick={() => setShowAllEvents((v) => !v)}
-                          className="text-[12px] font-medium text-ink underline self-start cursor-pointer"
-                        >
-                          {showAllEvents ? 'Show less' : `Show more (${creatorEvents.length - 5})`}
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </AccordionSection>
-              </>
-            ) : null}
-          </Container>
-        </main>
+      <div className="min-h-screen bg-bg text-ink flex flex-col items-center justify-center p-6">
+        <Card className="max-w-md w-full p-8 text-center flex flex-col items-center gap-4">
+          <ShieldCheck size={28} className="text-muted" />
+          <h1 className="text-[20px] font-semibold text-ink">Owner Access Only</h1>
+          <p className="text-[14px] text-muted">
+            The SEO Health Console is restricted to site owners. You can check your own Live Profile SEO directly in Dashboard Settings.
+          </p>
+          <div className="flex items-center gap-2 pt-2">
+            <Button as={Link} to="/dashboard/settings" variant="primary" size="md">
+              Go to Settings
+            </Button>
+            <Button as={Link} to="/" variant="ghost" size="md">
+              Home
+            </Button>
+          </div>
+        </Card>
       </div>
     );
   }
 
   // Admin SEO Health Console
-  const gscMeta = report?.searchEngines?.googleSearchConsole;
-  const gscSource = report?.searchEngines?.gscSource || gscMeta?.source || 'none';
-  const gscConnected = Boolean(report?.searchEngines?.gscConfigured);
-  const gscStatusLabel =
-    gscSource === 'env' && gscConnected
-      ? 'Configured via environment'
-      : gscConnected && gscMeta?.lastTestStatus === 'connected'
-        ? 'Connected'
-        : gscConnected
-          ? 'Configured'
-          : report?.searchEngines?.gscError
-            ? 'Config Error'
-            : 'Setup Needed';
-
-  const integrationsSummary = `GSC: ${
-    gscConnected ? 'OK' : 'Setup'
-  } · Bing: ${report?.searchEngines?.bingConfigured ? 'Connected' : 'Setup'} · IndexNow: ${
-    report?.searchEngines?.indexNowConfigured ? 'Active' : 'Setup'
-  }`;
-
   const recentEvents = report?.searchEngines?.recentSubmissions || [];
   const visibleEvents = showAllEvents ? recentEvents : recentEvents.slice(0, 5);
   const pagination = report?.profilesPagination;
@@ -1284,257 +795,7 @@ export const SeoAdminPage: React.FC = () => {
                 </div>
               </AccordionSection>
 
-              {/* (b) Integrations */}
-              <AccordionSection
-                title="Crawler & Search Console Integrations"
-                icon={<Globe size={16} />}
-                statusText={integrationsSummary}
-                statusTone={gscConnected ? 'ok' : report.searchEngines.gscError ? 'error' : 'muted'}
-                open={openIntegrations}
-                onToggle={() => setOpenIntegrations((v) => !v)}
-              >
-                <div className="flex flex-col gap-3 text-[13px]">
-                  {/* 1. Google Search Console */}
-                  <div className="flex flex-col gap-2.5 p-3.5 rounded-xl bg-surface-2 border border-border">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-medium text-ink">
-                        Google Search Console Sitemap API
-                      </span>
-                      <span
-                        className={`text-[12px] font-mono ${
-                          gscConnected
-                            ? 'text-emerald-700'
-                            : report.searchEngines.gscError
-                              ? 'text-red-600'
-                              : 'text-muted'
-                        }`}
-                      >
-                        {gscStatusLabel}
-                      </span>
-                    </div>
-
-                    {gscConnected && gscMeta && (
-                      <div className="text-[12px] text-muted flex flex-col gap-1 break-all">
-                        {gscMeta.serviceAccountEmail && (
-                          <span>
-                            Service account:{' '}
-                            <span className="font-mono text-ink">
-                              {gscMeta.serviceAccountEmail}
-                            </span>
-                          </span>
-                        )}
-                        <span>
-                          Property:{' '}
-                          <span className="font-mono text-ink">
-                            {gscMeta.propertyUrl || report.searchEngines.gscSiteUrl}
-                          </span>
-                          {gscMeta.lastPermissionLevel ? ` · ${gscMeta.lastPermissionLevel}` : ''}
-                        </span>
-                        {gscMeta.lastTestAt && (
-                          <span>
-                            Last tested: <span className="font-mono">{gscMeta.lastTestAt}</span>
-                            {gscMeta.lastTestStatus ? ` (${gscMeta.lastTestStatus})` : ''}
-                          </span>
-                        )}
-                      </div>
-                    )}
-
-                    {report.searchEngines.gscError && (
-                      <span className="text-[11.5px] text-red-600 leading-snug">
-                        {report.searchEngines.gscError}
-                      </span>
-                    )}
-
-                    {gscTestFeedback && (
-                      <div
-                        className={`p-2.5 rounded-lg border text-[12px] ${
-                          gscTestFeedback.ok
-                            ? 'bg-emerald-500/5 border-emerald-500/30 text-emerald-800'
-                            : 'bg-amber-500/5 border-amber-500/30 text-amber-900'
-                        }`}
-                      >
-                        {gscTestFeedback.ok
-                          ? `Verified property ${gscTestFeedback.matchedProperty}${
-                              gscTestFeedback.permissionLevel
-                                ? ` (${gscTestFeedback.permissionLevel})`
-                                : ''
-                            }`
-                          : gscTestFeedback.error || gscTestFeedback.actionableHint}
-                      </div>
-                    )}
-
-                    {gscConnected && gscSource !== 'env' && (
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          onClick={handleTestGsc}
-                          disabled={gscTesting || gscRemoving}
-                          className="!h-7 !min-h-0 !px-2.5 !text-[12px] !rounded-[7px]"
-                        >
-                          {gscTesting ? 'Testing...' : 'Test Connection'}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setShowGscForm((v) => !v)}
-                          disabled={gscTesting || gscRemoving}
-                          className="!h-7 !min-h-0 !px-2.5 !text-[12px] !rounded-[7px]"
-                        >
-                          {showGscForm ? 'Hide key editor' : 'Replace key'}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="destructive"
-                          size="sm"
-                          onClick={handleRemoveGscKey}
-                          disabled={gscRemoving || gscTesting}
-                          className="gap-1 !h-7 !min-h-0 !px-2.5 !text-[12px] !rounded-[7px]"
-                        >
-                          <Trash2 size={12} />
-                          <span>{gscRemoving ? 'Removing...' : 'Remove key'}</span>
-                        </Button>
-                      </div>
-                    )}
-
-                    {gscSource === 'env' && gscConnected && (
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          onClick={handleTestGsc}
-                          disabled={gscTesting}
-                          className="!h-7 !min-h-0 !px-2.5 !text-[12px] !rounded-[7px]"
-                        >
-                          {gscTesting ? 'Testing...' : 'Test Connection'}
-                        </Button>
-                      </div>
-                    )}
-
-                    {(!gscConnected || showGscForm) && gscSource !== 'env' && (
-                      <form
-                        onSubmit={handleSaveAndTestGsc}
-                        className="flex flex-col gap-2.5 pt-2 border-t border-border"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <label
-                            htmlFor="gsc-json-textarea"
-                            className="text-[12px] font-medium text-ink"
-                          >
-                            Service Account JSON (max 20 KB)
-                          </label>
-                          <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] border border-border bg-surface text-[11.5px] font-medium text-ink hover:bg-surface-2 cursor-pointer">
-                            <Upload size={12} />
-                            <span>Upload .json</span>
-                            <input
-                              type="file"
-                              accept=".json,application/json"
-                              onChange={handleGscFileUpload}
-                              className="sr-only"
-                            />
-                          </label>
-                        </div>
-
-                        <textarea
-                          id="gsc-json-textarea"
-                          rows={4}
-                          value={gscJsonInput}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setGscJsonInput(val);
-                            if (val.trim()) {
-                              const check = validateGscServiceAccountJsonInput(val);
-                              setGscFormError(check.valid ? null : check.error);
-                            } else {
-                              setGscFormError(null);
-                            }
-                          }}
-                          placeholder='{"type":"service_account","project_id":"...","private_key":"-----BEGIN PRIVATE KEY-----...","client_email":"...","token_uri":"https://oauth2.googleapis.com/token"}'
-                          className="w-full p-2.5 rounded-lg bg-surface border border-border font-mono text-[11.5px] text-ink resize-y focus-visible:outline-2 focus-visible:outline-ink"
-                        />
-
-                        <div className="flex flex-col gap-1">
-                          <label
-                            htmlFor="gsc-property-url"
-                            className="text-[12px] font-medium text-ink"
-                          >
-                            GSC Property URL
-                          </label>
-                          <input
-                            id="gsc-property-url"
-                            type="text"
-                            value={gscPropertyInput}
-                            onChange={(e) => setGscPropertyInput(e.target.value)}
-                            placeholder="https://iveo.site/ or sc-domain:iveo.site"
-                            className="h-8 px-2.5 rounded-lg bg-surface border border-border font-mono text-[12px] text-ink focus-visible:outline-2 focus-visible:outline-ink"
-                          />
-                        </div>
-
-                        {(gscFormError || (!gscValidation.valid && gscValidation.error)) && (
-                          <p className="text-[11.5px] text-red-600" role="alert">
-                            {gscFormError || gscValidation.error}
-                          </p>
-                        )}
-
-                        <div className="flex items-center gap-2">
-                          <Button
-                            type="submit"
-                            variant="primary"
-                            size="sm"
-                            disabled={gscSaving || !gscValidation.valid}
-                            className="!h-8 !min-h-0 !px-3 !text-[12px] !rounded-[7px]"
-                          >
-                            {gscSaving ? 'Saving & Testing...' : 'Save & Test GSC'}
-                          </Button>
-                        </div>
-                      </form>
-                    )}
-                  </div>
-
-                  {/* 2. Bing Webmaster API */}
-                  <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-surface-2 border border-border">
-                    <span className="font-medium text-ink">Bing Webmaster API</span>
-                    <span
-                      className={`text-[12px] font-mono shrink-0 ${
-                        report.searchEngines.bingConfigured ? 'text-emerald-700' : 'text-muted'
-                      }`}
-                    >
-                      {report.searchEngines.bingConfigured ? 'Connected' : 'Setup Needed'}
-                    </span>
-                  </div>
-
-                  {/* 3. IndexNow Instant Ping */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-surface-2 border border-border">
-                    <div className="min-w-0">
-                      <span className="font-medium text-ink block">IndexNow Instant Ping</span>
-                      {report.searchEngines.indexNow?.keyFileUrl && (
-                        <a
-                          href={new URL(report.searchEngines.indexNow.keyFileUrl).pathname}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-[11.5px] font-mono text-muted underline break-all"
-                        >
-                          {new URL(report.searchEngines.indexNow.keyFileUrl).pathname}
-                        </a>
-                      )}
-                    </div>
-                    <span
-                      className={`text-[12px] font-mono shrink-0 ${
-                        report.searchEngines.indexNowConfigured
-                          ? 'text-emerald-700'
-                          : 'text-muted'
-                      }`}
-                    >
-                      {report.searchEngines.indexNowConfigured ? 'Active' : 'Setup Needed'}
-                    </span>
-                  </div>
-                </div>
-              </AccordionSection>
-
-              {/* (c) Sitemaps & Events */}
+              {/* (b) Sitemaps & Events */}
               <AccordionSection
                 title="Sitemaps & Submission Events"
                 icon={<Activity size={16} />}

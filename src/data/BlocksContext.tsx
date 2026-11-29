@@ -17,6 +17,7 @@ import {
   LocationConfig,
   DownloadConfig,
   BlueskyConfig,
+  HeaderStyleConfig,
 } from './types';
 import {
   listMyBlocks,
@@ -56,7 +57,7 @@ interface BlocksContextValue {
   addBluesky: (title: string, url: string, bluesky: BlueskyConfig) => Promise<void>;
   addFaq: (items: FaqItem[], title?: string) => Promise<void>;
   addVCard: (config: VCardConfig, title?: string) => Promise<void>;
-  addHeader: (title: string) => Promise<void>;
+  addHeader: (title: string, headerStyle?: HeaderStyleConfig | null) => Promise<void>;
   addDivider: () => Promise<void>;
   updateBlock: (id: string, patch: Partial<Block>) => Promise<void>;
   setBlockImage: (id: string, thumbnailPath: string | null, layout: BlockLayout, thumbnailUrl?: string | null) => Promise<void>;
@@ -346,7 +347,7 @@ export const BlocksProvider: React.FC<{
       }
     });
 
-  const addHeader = (title: string) =>
+  const addHeader = (title: string, headerStyle?: HeaderStyleConfig | null) =>
     enqueueMutation(async () => {
       const prev = [...blocksRef.current];
       try {
@@ -357,6 +358,7 @@ export const BlocksProvider: React.FC<{
             kind: 'header',
             title,
             url: null,
+            headerStyle: headerStyle || null,
             position: 0,
           },
           authCtx,
@@ -874,6 +876,7 @@ export const BlocksProvider: React.FC<{
             location: block.location ?? undefined,
             download: block.download ?? undefined,
             bluesky: block.bluesky ?? undefined,
+            headerStyle: block.headerStyle ?? undefined,
             animation: block.animation ?? undefined,
             badge: block.badge ?? undefined,
             position: 0,

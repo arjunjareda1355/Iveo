@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -6,27 +6,33 @@ import {
   Loader2,
   RefreshCw,
   RotateCcw,
+  Search,
   Unplug,
   X,
 } from 'lucide-react';
 import type {
+  BackgroundConfig,
   Block,
   CardLookStyle,
   CoffeeData,
   EmbedMetaData,
   EmbedProvider,
+  LayoutSettings,
   PageBlock,
   YouTubeData,
 } from '../../data/types';
 import { useIvioSession } from '../../auth/useIvioSession';
 import { buildAuthHeaders } from '../../lib/clerkTokenBridge';
 import { VIBES } from '../../lib/vibes';
-import { getFontCssFamily, loadGoogleFonts } from '../../lib/fonts';
-import { resolveEffectiveTokens } from '../../lib/colors';
+import { loadGoogleFonts } from '../../lib/fonts';
 import {
   DEFAULT_LAYOUT_SETTINGS,
   normalizeCardLookKey,
 } from '../../lib/preferences';
+import { resolveBlockThemeContract } from '../../lib/blockTheme';
+import { appearanceToLegacyMirror } from '../../lib/appearance/migrate';
+import { useOptionalAppearance } from '../appearance/AppearanceContext';
+import { useOAuthConnect, type OAuthConnectPayload } from '../../lib/useOAuthConnect';
 import { getCardLookOption, normalizeEmbedLookStyle } from '../../lib/embedLooks';
 import {
   detectProviderUrl,
@@ -110,7 +116,7 @@ export const PlatformBlockEditor: React.FC<PlatformBlockEditorProps> = ({
   // Async & validation status
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [lookupFailed, setLookupFailed] = useState(false);
-  const [isConnecting, setIsConnecting] = useState(false);
+  const [isFallbackConnecting, setIsFallbackConnecting] = useState(false);
   const [urlError, setUrlError] = useState<string | null>(null);
   const [mismatchHint, setMismatchHint] = useState<{
     provider: ProviderId;
@@ -121,7 +127,22 @@ export const PlatformBlockEditor: React.FC<PlatformBlockEditorProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
   const [oauthAvailability, setOauthAvailability] = useState<Record<string, boolean> | null>(null);
-  const [pendingAuthUrl, setPendingAuthUrl] = useState<string | null>(null);
+
+  const [epidemicQuery, setEpidemicQuery] = useState('');
+  const [epidemicResults, setEpidemicResults] = useState<
+    Array<{
+      trackId: string;
+      title: string;
+      artist: string;
+      url: string;
+      coverUrl: string | null;
+      audioUrl: string | null;
+      durationSec: number | null;
+      bpm: number | null;
+    }>
+  >([]);
+  const [isSearchingEpidemic, setIsSearchingEpidemic] = useState(false);
+  const [epidemicSearchError, setEpidemicSearchError] = useState<string | null>(null);
 
   const [isBannerUploading, setIsBannerUploading] = useState(false);
 
@@ -129,21 +150,13 @@ export const PlatformBlockEditor: React.FC<PlatformBlockEditorProps> = ({
   const lastResolvedUrlRef = useRef<string>(block?.url || '');
   const lookupSeqRef = useRef(0);
   const uncommittedBannerUrlsRef = useRef<Set<string>>(new Set());
-  const popupPollRef = useRef<number | null>(null);
 
-  const stopPopupPoll = () => {
-    if (popupPollRef.current !== null) {
-      window.clearInterval(popupPollRef.current);
-      popupPollRef.current = null;
-    }
-  };
+  const appearanceCtx = useOptionalAppearance();
 
   // Sync state whenever editor opens or target block changes
   useEffect(() => {
     if (!isOpen) {
-      stopPopupPoll();
-      setIsConnecting(false);
-      setPendingAuthUrl(null);
+      setIsFallbackConnecting(false);
       return;
     }
     const init = deriveInitialFromBlock(block, initialProvider, initialUrl);
@@ -161,8 +174,10 @@ export const PlatformBlockEditor: React.FC<PlatformBlockEditorProps> = ({
     setUrlError(null);
     setMismatchHint(null);
     setSaveError(null);
-    setPendingAuthUrl(null);
-    setIsConnecting(false);
+    setIsFallbackConnecting(false);
+    setEpidemicQuery('');
+    setEpidemicResults([]);
+    setEpidemicSearchError(null);
     setIsBannerUploading(false);
     uncommittedBannerUrlsRef.current.clear();
     setIsDirty(!block && Boolean(init.url));
@@ -185,7 +200,6 @@ export const PlatformBlockEditor: React.FC<PlatformBlockEditorProps> = ({
     return () => {
       cancelled = true;
       clearTimeout(timer);
-      stopPopupPoll();
     };
   }, [isOpen, block, initialProvider, initialUrl]);
 
@@ -220,40 +234,85 @@ export const PlatformBlockEditor: React.FC<PlatformBlockEditorProps> = ({
   const activeSubtype = meta.subtype || detectedCurrent?.subtype || providerDef.defaultKind;
   const kindDef = getProviderKindDefinition(provider, activeSubtype);
 
-  // Page appearance tokens for live preview & card look tiles
+  // Live page appearance tokens (prefer live draft from AppearanceContext so Theme & Look updates apply immediately)
+  const effectiveAppearance = appearanceCtx?.draft ?? session.appearance ?? null;
+  const effectiveVibeId =
+    effectiveAppearance?.vibeId || session.vibeId || VIBES[0].id;
   const activeVibe = useMemo(
-    () => VIBES.find((v) => v.id === session.vibeId) || VIBES[0],
-    [session.vibeId]
+    () => VIBES.find((v) => v.id === effectiveVibeId) || VIBES[0],
+    [effectiveVibeId]
   );
 
+  const appearanceMirror = useMemo(
+    () =>
+      effectiveAppearance?.schemaVersion === 2
+        ? appearanceToLegacyMirror(
+            effectiveAppearance,
+            session.layoutSettings
+          )
+        : null,
+    [effectiveAppearance, session.layoutSettings]
+  );
+
+  const effectiveBackground: BackgroundConfig | null =
+    appearanceMirror?.background ?? session.background ?? null;
+  const effectiveLayoutSettings: LayoutSettings | null =
+    appearanceMirror?.layoutSettings ?? session.layoutSettings ?? null;
+  const effectiveFontSettings =
+    appearanceMirror?.fontSettings ?? session.fontSettings ?? null;
+
   useEffect(() => {
-    if (session.fontSettings) {
+    if (effectiveAppearance?.schemaVersion === 2) {
       loadGoogleFonts([
-        session.fontSettings.nameFont,
-        session.fontSettings.bioFont,
-        session.fontSettings.buttonFont,
+        effectiveAppearance.typography.name.family,
+        effectiveAppearance.typography.bio.family,
+        effectiveAppearance.typography.button.family,
+      ]);
+    } else if (effectiveFontSettings) {
+      loadGoogleFonts([
+        effectiveFontSettings.nameFont,
+        effectiveFontSettings.bioFont,
+        effectiveFontSettings.buttonFont,
       ]);
     }
-  }, [session.fontSettings]);
+  }, [effectiveAppearance, effectiveFontSettings]);
 
   const pageCardLook: CardLookStyle = normalizeCardLookKey(
-    session.layoutSettings?.cardLook || DEFAULT_LAYOUT_SETTINGS.cardLook,
+    appearanceCtx?.cardLook ||
+      effectiveLayoutSettings?.cardLook ||
+      DEFAULT_LAYOUT_SETTINGS.cardLook,
     'match_page'
   );
 
-  const effectiveRadius = useMemo(() => {
-    const shape =
-      session.buttonShape ||
-      (activeVibe.nativeShape.toLowerCase() as 'square' | 'rounded' | 'pill');
-    if (shape === 'square') return 0;
-    if (shape === 'pill') return 999;
-    return 12;
-  }, [session.buttonShape, activeVibe]);
-
-  const effectiveTokens = useMemo(
-    () => resolveEffectiveTokens(activeVibe.tokens, session.buttonColors || null, session.background),
-    [activeVibe, session.buttonColors, session.background]
+  const themeContract = useMemo(
+    () =>
+      resolveBlockThemeContract({
+        vibeId: activeVibe.id,
+        vibeTokens: activeVibe.tokens,
+        vibeFontFamily: activeVibe.fontFamily,
+        buttonShape: appearanceMirror?.buttonShape ?? session.buttonShape,
+        buttonColors: appearanceMirror?.buttonColors ?? session.buttonColors,
+        background: effectiveBackground,
+        layoutSettings: effectiveLayoutSettings,
+        fontSettings: effectiveFontSettings,
+        appearance: effectiveAppearance,
+        isPro,
+      }),
+    [
+      activeVibe,
+      appearanceMirror,
+      session.buttonShape,
+      session.buttonColors,
+      effectiveBackground,
+      effectiveLayoutSettings,
+      effectiveFontSettings,
+      effectiveAppearance,
+      isPro,
+    ]
   );
+
+  const effectiveRadius = themeContract.radii.effective;
+  const effectiveTokens = themeContract.tokens;
 
   const canChooseDisplayMode =
     providerDef.allowedDisplayModes.length > 1 && kindDef.capabilities.player;
@@ -269,9 +328,145 @@ export const PlatformBlockEditor: React.FC<PlatformBlockEditorProps> = ({
   const isSocialProfileFlow =
     provider !== 'generic' && kindDef.contentKind === 'profile' && displayAs === 'card';
 
-  const pendingRedirectOAuthRef = useRef<any>(null);
+  const applyOAuthPayload = useCallback(
+    (payload: OAuthConnectPayload) => {
+      if (!payload || typeof payload !== 'object') return;
+      if (payload.type === 'IVEO_SOCIAL_OAUTH_SUCCESS') {
+        if (payload.provider && payload.provider !== provider) return;
+        const em = (payload.embed || payload.connection?.embedMeta || payload.profile || {}) as EmbedMetaData & {
+          url?: string;
+          displayName?: string | null;
+          bio?: string | null;
+        };
+        const nextUrl = em.url || payload.profile?.url || payload.connection?.url || urlInput;
+        if (nextUrl) {
+          setUrlInput(nextUrl);
+          lastResolvedUrlRef.current = nextUrl;
+        }
+        setMeta((prev) => ({
+          ...prev,
+          ...em,
+          provider,
+          title: em.title ?? em.displayName ?? prev.title ?? null,
+          description: em.description ?? em.bio ?? prev.description ?? null,
+          handle: em.handle ?? payload.profile?.handle ?? prev.handle ?? null,
+          avatarUrl: em.avatarUrl ?? payload.profile?.avatarUrl ?? prev.avatarUrl ?? null,
+          coverUrl: em.coverUrl ?? payload.profile?.coverUrl ?? prev.coverUrl ?? null,
+          statsLabel: em.statsLabel ?? payload.profile?.statsLabel ?? prev.statsLabel ?? null,
+          connectedViaOAuth: true,
+          needsAttention: false,
+          failureCount: 0,
+          fetchedAt: em.fetchedAt || new Date().toISOString(),
+        }));
+        const resolvedTitle = em.title || em.displayName || payload.connection?.title;
+        if (!titleManuallyEdited && resolvedTitle) {
+          setTitleInput(String(resolvedTitle).slice(0, 60));
+        }
+        setIsDirty(true);
+        setLookupFailed(false);
+        setUrlError(null);
+        setSaveError(null);
+      } else if (payload.type === 'IVEO_YOUTUBE_OAUTH_SUCCESS' && provider === 'youtube' && payload.channel) {
+        const ch = payload.channel;
+        const chUrl = ch.channelUrl || urlInput;
+        if (chUrl) {
+          setUrlInput(chUrl);
+          lastResolvedUrlRef.current = chUrl;
+        }
+        setMeta((prev) => ({
+          ...prev,
+          provider: 'youtube',
+          subtype: 'channel',
+          title: ch.channelTitle || prev.title,
+          handle: ch.handle || prev.handle,
+          subtitle: ch.handle || prev.subtitle,
+          avatarUrl: ch.avatarUrl || prev.avatarUrl,
+          statsLabel: ch.subscriberCountText || prev.statsLabel,
+          displayAs: 'card',
+          connectedViaOAuth: true,
+          needsAttention: false,
+          failureCount: 0,
+          fetchedAt: new Date().toISOString(),
+        }));
+        if (!titleManuallyEdited && ch.channelTitle) {
+          setTitleInput(String(ch.channelTitle).slice(0, 60));
+        }
+        setIsDirty(true);
+        setLookupFailed(false);
+        setUrlError(null);
+        setSaveError(null);
+      } else if (
+        payload.type === 'IVEO_SOCIAL_OAUTH_ERROR' ||
+        payload.type === 'IVEO_YOUTUBE_OAUTH_ERROR'
+      ) {
+        setSaveError(payload.error || `Couldn't finish connecting ${providerDef.name}.`);
+      }
+    },
+    [provider, providerDef.name, titleManuallyEdited, urlInput]
+  );
 
-  // Consume one-time server OAuth redirect result on mount if popup was blocked on mobile
+  const oauthConnect = useOAuthConnect({
+    username: session.username,
+    userId: session.userId,
+    onSuccess: (payload) => applyOAuthPayload(payload),
+    onError: (msg) => setSaveError(msg),
+  });
+
+  const isConnecting = isFallbackConnecting || oauthConnect.connectingProvider === provider;
+
+  useEffect(() => {
+    if (!isOpen) {
+      oauthConnect.cancel();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
+
+  // Debounced Epidemic Sound track search
+  useEffect(() => {
+    if (!isOpen || provider !== 'epidemic') return;
+    const q = epidemicQuery.trim();
+    if (q.length < 2) {
+      setEpidemicResults([]);
+      setEpidemicSearchError(null);
+      setIsSearchingEpidemic(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsSearchingEpidemic(true);
+    setEpidemicSearchError(null);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `/api/integrations/epidemic/search?q=${encodeURIComponent(q)}&limit=6`
+        );
+        const data = await res.json().catch(() => null);
+        if (cancelled) return;
+        if (res.ok && data?.ok && Array.isArray(data.tracks)) {
+          setEpidemicResults(data.tracks);
+        } else {
+          setEpidemicResults([]);
+          setEpidemicSearchError(data?.message || 'Could not search Epidemic Sound right now.');
+        }
+      } catch {
+        if (!cancelled) {
+          setEpidemicResults([]);
+          setEpidemicSearchError('Network error searching Epidemic Sound.');
+        }
+      } finally {
+        if (!cancelled) setIsSearchingEpidemic(false);
+      }
+    }, 320);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isOpen, provider, epidemicQuery]);
+
+  const pendingRedirectOAuthRef = useRef<OAuthConnectPayload | null>(null);
+
+  // Consume one-time server OAuth redirect result on mount if completed via mobile full-page redirect
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
@@ -305,125 +500,13 @@ export const PlatformBlockEditor: React.FC<PlatformBlockEditorProps> = ({
     }
   }, []);
 
-  // Listen for account connection popup events (ZERO "OAuth" copy shown to creator)
   useEffect(() => {
-    if (!isOpen) return;
-
-    const handlePopupPayload = (payload: any) => {
-      if (!payload || typeof payload !== 'object') return;
-      if (payload.type === 'IVEO_SOCIAL_OAUTH_SUCCESS') {
-        if (payload.provider && payload.provider !== provider) return;
-        stopPopupPoll();
-        setPendingAuthUrl(null);
-        const em = (payload.embed || payload.connection?.embedMeta || {}) as EmbedMetaData & {
-          url?: string;
-        };
-        const nextUrl = em.url || payload.connection?.url || urlInput;
-        if (nextUrl) {
-          setUrlInput(nextUrl);
-          lastResolvedUrlRef.current = nextUrl;
-        }
-        setMeta((prev) => ({
-          ...prev,
-          ...em,
-          provider,
-          connectedViaOAuth: true,
-          needsAttention: false,
-          failureCount: 0,
-          fetchedAt: em.fetchedAt || new Date().toISOString(),
-        }));
-        if (!titleManuallyEdited && (em.title || payload.connection?.title)) {
-          setTitleInput(String(em.title || payload.connection?.title).slice(0, 60));
-        }
-        setIsDirty(true);
-        setLookupFailed(false);
-        setUrlError(null);
-        setIsConnecting(false);
-      } else if (payload.type === 'IVEO_YOUTUBE_OAUTH_SUCCESS' && provider === 'youtube' && payload.channel) {
-        stopPopupPoll();
-        setPendingAuthUrl(null);
-        const ch = payload.channel;
-        const chUrl = ch.channelUrl || urlInput;
-        if (chUrl) {
-          setUrlInput(chUrl);
-          lastResolvedUrlRef.current = chUrl;
-        }
-        setMeta((prev) => ({
-          ...prev,
-          provider: 'youtube',
-          subtype: 'channel',
-          title: ch.channelTitle || prev.title,
-          handle: ch.handle || prev.handle,
-          subtitle: ch.handle || prev.subtitle,
-          avatarUrl: ch.avatarUrl || prev.avatarUrl,
-          statsLabel: ch.subscriberCountText || prev.statsLabel,
-          displayAs: 'card',
-          connectedViaOAuth: true,
-          needsAttention: false,
-          failureCount: 0,
-          fetchedAt: new Date().toISOString(),
-        }));
-        if (!titleManuallyEdited && ch.channelTitle) {
-          setTitleInput(String(ch.channelTitle).slice(0, 60));
-        }
-        setIsDirty(true);
-        setLookupFailed(false);
-        setUrlError(null);
-        setIsConnecting(false);
-      } else if (
-        payload.type === 'IVEO_SOCIAL_OAUTH_ERROR' ||
-        payload.type === 'IVEO_YOUTUBE_OAUTH_ERROR'
-      ) {
-        stopPopupPoll();
-        setPendingAuthUrl(null);
-        setSaveError(payload.error || `Couldn't finish connecting ${providerDef.name}.`);
-        setIsConnecting(false);
-      }
-    };
-
-    if (pendingRedirectOAuthRef.current) {
+    if (isOpen && pendingRedirectOAuthRef.current) {
       const pending = pendingRedirectOAuthRef.current;
       pendingRedirectOAuthRef.current = null;
-      handlePopupPayload(pending);
+      applyOAuthPayload(pending);
     }
-
-    const onMessage = (e: MessageEvent) => handlePopupPayload(e.data);
-    const onStorage = (e: StorageEvent) => {
-      if (
-        (e.key === 'iveo_social_oauth_result' || e.key === 'iveo_yt_oauth_result') &&
-        e.newValue
-      ) {
-        try {
-          handlePopupPayload(JSON.parse(e.newValue));
-          localStorage.removeItem(e.key);
-        } catch {
-          // ignore
-        }
-      }
-    };
-
-    let bcSocial: BroadcastChannel | null = null;
-    let bcYt: BroadcastChannel | null = null;
-    try {
-      if (typeof BroadcastChannel !== 'undefined') {
-        bcSocial = new BroadcastChannel('iveo_social_oauth');
-        bcSocial.onmessage = (e) => handlePopupPayload(e.data);
-        bcYt = new BroadcastChannel('iveo_yt_oauth');
-        bcYt.onmessage = (e) => handlePopupPayload(e.data);
-      }
-    } catch {
-      // ignore
-    }
-
-    window.addEventListener('message', onMessage);
-    window.addEventListener('storage', onStorage);
-    return () => {
-      window.removeEventListener('message', onMessage);
-      window.removeEventListener('storage', onStorage);
-      bcSocial?.close();
-      bcYt?.close();
-    };
-  }, [isOpen, provider, providerDef.name, titleManuallyEdited, urlInput]);
+  }, [isOpen, applyOAuthPayload]);
 
   // Debounced URL lookup
   const runLookup = async (targetUrl: string, force = false) => {
@@ -572,6 +655,18 @@ export const PlatformBlockEditor: React.FC<PlatformBlockEditorProps> = ({
           description: resolved.description ?? prev.description ?? null,
           avatarUrl: resolved.avatarUrl ?? prev.avatarUrl ?? null,
           coverUrl: resolved.coverUrl ?? prev.coverUrl ?? null,
+          audioUrl: resolved.audioUrl ?? prev.audioUrl ?? null,
+          trackId: resolved.trackId ?? prev.trackId ?? null,
+          durationSec:
+            typeof resolved.durationSec === 'number'
+              ? resolved.durationSec
+              : prev.durationSec ?? null,
+          bpm: typeof resolved.bpm === 'number' ? resolved.bpm : prev.bpm ?? null,
+          displayAs:
+            resolved.displayAs ||
+            (resolvedProvider === 'epidemic' && resolvedSubtype === 'track'
+              ? 'player'
+              : prev.displayAs),
           statsLabel: resolvedKindDef.capabilities.stats
             ? resolved.statsLabel ?? prev.statsLabel ?? null
             : null,
@@ -658,6 +753,7 @@ export const PlatformBlockEditor: React.FC<PlatformBlockEditorProps> = ({
   if (!isOpen) return null;
 
   const fallbackConnectByProfileOrHint = async () => {
+    setIsFallbackConnecting(true);
     if (provider === 'pinterest') {
       try {
         const headers = await buildAuthHeaders({
@@ -697,7 +793,7 @@ export const PlatformBlockEditor: React.FC<PlatformBlockEditorProps> = ({
           }
           setIsDirty(true);
           setUrlError(null);
-          setIsConnecting(false);
+          setIsFallbackConnecting(false);
           return;
         }
       } catch {
@@ -706,12 +802,12 @@ export const PlatformBlockEditor: React.FC<PlatformBlockEditorProps> = ({
     }
 
     if (urlInput.trim()) {
-      setIsConnecting(false);
+      setIsFallbackConnecting(false);
       await runLookup(urlInput.trim(), true);
       return;
     }
 
-    setIsConnecting(false);
+    setIsFallbackConnecting(false);
     setUrlError(`Enter your ${providerDef.name} profile link or @username above to connect.`);
     linkInputRef.current?.focus();
   };
@@ -719,131 +815,27 @@ export const PlatformBlockEditor: React.FC<PlatformBlockEditorProps> = ({
   const handleConnectAccount = async () => {
     setSaveError(null);
     setUrlError(null);
-    setPendingAuthUrl(null);
-    stopPopupPoll();
-    setIsConnecting(true);
 
-    // If we already know OAuth isn't available for this provider, sync by link/hint without opening a blank popup
-    if (oauthAvailability && oauthAvailability[provider] === false) {
+    let availability = oauthAvailability;
+    if (!availability) {
+      try {
+        const stRes = await fetch('/api/oauth/status');
+        const stJson = await stRes.json().catch(() => null);
+        if (stRes.ok && stJson?.ok && stJson?.providers && typeof stJson.providers === 'object') {
+          availability = stJson.providers;
+          setOauthAvailability(stJson.providers);
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    if (availability && availability[provider] === false) {
       await fallbackConnectByProfileOrHint();
       return;
     }
 
-    // Open the popup SYNCHRONOUSLY while user click activation is still active so browsers don't block it
-    const w = 520;
-    const h = 660;
-    const left = Math.round(window.screenX + (window.outerWidth - w) / 2);
-    const top = Math.round(window.screenY + (window.outerHeight - h) / 2);
-    let popup: Window | null = null;
-    try {
-      popup = window.open(
-        'about:blank',
-        `iveo_connect_${provider}`,
-        `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`
-      );
-      if (popup && !popup.closed) {
-        try {
-          popup.document.write(
-            `<!DOCTYPE html><html><head><title>Connecting ${providerDef.name}...</title></head><body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#fafafa;color:#111;"><p style="font-size:14px;">Opening ${providerDef.name} sign-in...</p></body></html>`
-          );
-          popup.document.close();
-        } catch {
-          // ignore cross-origin write failure
-        }
-        popupPollRef.current = window.setInterval(() => {
-          if (!popup || popup.closed) {
-            stopPopupPoll();
-            setIsConnecting(false);
-          }
-        }, 400);
-      }
-    } catch {
-      popup = null;
-    }
-
-    const closePendingPopup = () => {
-      stopPopupPoll();
-      try {
-        if (popup && !popup.closed) popup.close();
-      } catch {
-        // ignore
-      }
-    };
-
-    try {
-      let availability = oauthAvailability;
-      if (!availability) {
-        try {
-          const stRes = await fetch('/api/oauth/status');
-          const stJson = await stRes.json().catch(() => null);
-          if (stRes.ok && stJson?.ok && stJson?.providers && typeof stJson.providers === 'object') {
-            availability = stJson.providers;
-            setOauthAvailability(stJson.providers);
-          }
-        } catch {
-          // ignore
-        }
-      }
-
-      if (!availability || !availability[provider]) {
-        closePendingPopup();
-        await fallbackConnectByProfileOrHint();
-        return;
-      }
-
-      const commonQs = new URLSearchParams({
-        origin: window.location.origin,
-        returnTo: `${window.location.pathname}${window.location.search}`,
-      });
-      if (session.username) commonQs.set('username', session.username);
-      if (session.userId) commonQs.set('userId', session.userId);
-
-      const baseEndpoint =
-        provider === 'youtube'
-          ? `/api/oauth/youtube/url`
-          : `/api/oauth/${provider}/url`;
-      const res = await fetch(`${baseEndpoint}?${commonQs.toString()}`);
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.ok || !data?.url) {
-        closePendingPopup();
-        if (
-          res.status === 503 ||
-          data?.error === 'oauth_not_configured' ||
-          /not configured/i.test(String(data?.message || ''))
-        ) {
-          await fallbackConnectByProfileOrHint();
-          return;
-        }
-        setSaveError(data?.message || `${providerDef.name} connection is unavailable right now.`);
-        setIsConnecting(false);
-        return;
-      }
-
-      if (popup && !popup.closed) {
-        popup.location.href = data.url;
-        return;
-      }
-
-      // Popup was blocked: only full-page redirect when NOT embedded in an iframe (OAuth pages block framing)
-      const isEmbeddedIframe = window.self !== window.top;
-      if (!isEmbeddedIframe) {
-        const redirectQs = new URLSearchParams(commonQs);
-        redirectQs.set('mode', 'redirect');
-        const redirectRes = await fetch(`${baseEndpoint}?${redirectQs.toString()}`).catch(() => null);
-        const redirectData = await redirectRes?.json().catch(() => null);
-        if (redirectRes?.ok && redirectData?.ok && redirectData?.url) {
-          window.location.assign(redirectData.url);
-          return;
-        }
-      }
-
-      setPendingAuthUrl(data.url);
-      setSaveError(`Allow popups or open ${providerDef.name} sign-in in a new tab below.`);
-      setIsConnecting(false);
-    } catch {
-      closePendingPopup();
-      await fallbackConnectByProfileOrHint();
-    }
+    await oauthConnect.startConnect(provider);
   };
 
   const handleDisconnectAccount = () => {
@@ -914,9 +906,9 @@ export const PlatformBlockEditor: React.FC<PlatformBlockEditorProps> = ({
   const activeLookOption = getCardLookOption(effectiveLook);
 
   const isPlainBackground =
-    !session.background ||
-    session.background.type === 'none' ||
-    session.background.type === 'solid';
+    !effectiveBackground ||
+    effectiveBackground.type === 'none' ||
+    effectiveBackground.type === 'solid';
 
   const activeOverridesSummary = (() => {
     const parts: string[] = [];
@@ -1098,46 +1090,38 @@ export const PlatformBlockEditor: React.FC<PlatformBlockEditorProps> = ({
     <div
       className="w-full rounded-[14px] border border-border p-4 flex flex-col justify-center min-h-[140px] transition-colors"
       style={{
-        backgroundColor: activeVibe.tokens.bg,
-        fontFamily: getFontCssFamily(session.fontSettings?.buttonFont, activeVibe.fontFamily),
+        backgroundColor: themeContract.baseBg,
+        fontFamily: themeContract.buttonFontFamily,
       }}
     >
       {urlInput.trim() || meta.override?.title || meta.title ? (
         provider === 'coffee' ? (
           <CoffeeCardBlock
             block={previewBlock}
-            vibe={activeVibe}
+            vibe={{ ...activeVibe, tokens: effectiveTokens }}
             effectiveRadius={effectiveRadius}
             embedMode="placeholder"
-            fontFamily={getFontCssFamily(session.fontSettings?.buttonFont, activeVibe.fontFamily)}
+            fontFamily={themeContract.buttonFontFamily}
             pageCardLook={pageCardLook}
-            background={session.background}
+            background={effectiveBackground}
             userAvatarUrl={session.imageUrl}
             userDisplayName={session.displayName}
-            surfaceStyle={{
-              backgroundColor: effectiveTokens.buttonBg,
-              color: effectiveTokens.buttonText,
-              borderColor: effectiveTokens.buttonBorder,
-            }}
+            surfaceStyle={themeContract.surfaceStyle}
           />
         ) : (
           <EmbedBlock
             block={previewBlock}
-            vibe={activeVibe}
+            vibe={{ ...activeVibe, tokens: effectiveTokens }}
             effectiveRadius={effectiveRadius}
             embedMode="placeholder"
             activeEmbedId={null}
             onActivate={() => {}}
-            fontFamily={getFontCssFamily(session.fontSettings?.buttonFont, activeVibe.fontFamily)}
+            fontFamily={themeContract.buttonFontFamily}
             pageCardLook={pageCardLook}
-            background={session.background}
+            background={effectiveBackground}
             userAvatarUrl={session.imageUrl}
             userDisplayName={session.displayName}
-            surfaceStyle={{
-              backgroundColor: effectiveTokens.buttonBg,
-              color: effectiveTokens.buttonText,
-              borderColor: effectiveTokens.buttonBorder,
-            }}
+            surfaceStyle={themeContract.surfaceStyle}
           />
         )
       ) : (
@@ -1148,7 +1132,9 @@ export const PlatformBlockEditor: React.FC<PlatformBlockEditorProps> = ({
             color: effectiveTokens.muted,
           }}
         >
-          Paste a link or @username to see your card
+          {provider === 'epidemic'
+            ? 'Search a song below or paste an Epidemic Sound link'
+            : 'Paste a link or @username to see your card'}
         </div>
       )}
     </div>
@@ -1308,6 +1294,105 @@ export const PlatformBlockEditor: React.FC<PlatformBlockEditorProps> = ({
                   )}
                 </div>
 
+                {provider === 'epidemic' && (
+                  <div className="mt-1.5 rounded-[12px] border border-border bg-surface-2/40 p-3 flex flex-col gap-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="epidemic-track-search" className="text-[12px] font-semibold text-ink">
+                        Search Epidemic Sound songs
+                      </label>
+                      {isSearchingEpidemic && (
+                        <Loader2 size={13} className="animate-spin text-muted shrink-0" />
+                      )}
+                    </div>
+                    <div className="relative">
+                      <Search
+                        size={14}
+                        className="absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
+                      />
+                      <input
+                        id="epidemic-track-search"
+                        type="text"
+                        value={epidemicQuery}
+                        onChange={(e) => setEpidemicQuery(e.target.value)}
+                        placeholder="Search by song title, artist, or mood..."
+                        className="w-full h-10 pl-8.5 pr-3 bg-surface border border-border rounded-[10px] text-[13px] text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-ink"
+                      />
+                    </div>
+                    {epidemicSearchError && (
+                      <p className="text-[12px] text-[color:var(--error,#B3261E)]">
+                        {epidemicSearchError}
+                      </p>
+                    )}
+                    {epidemicResults.length > 0 && (
+                      <ul className="divide-y divide-divider rounded-[10px] border border-border bg-surface max-h-48 overflow-y-auto">
+                        {epidemicResults.map((track) => (
+                          <li key={track.trackId}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setUrlInput(track.url);
+                                lastResolvedUrlRef.current = track.url;
+                                setUrlError(null);
+                                setMismatchHint(null);
+                                if (!titleManuallyEdited) {
+                                  setTitleInput(track.title.slice(0, 60));
+                                }
+                                setMeta((prev) => ({
+                                  ...prev,
+                                  provider: 'epidemic',
+                                  subtype: 'track',
+                                  displayAs: 'player',
+                                  title: track.title,
+                                  subtitle: track.artist || 'Epidemic Sound',
+                                  coverUrl: track.coverUrl || prev.coverUrl || null,
+                                  audioUrl: track.audioUrl || null,
+                                  trackId: track.trackId,
+                                  durationSec: track.durationSec || null,
+                                  bpm: track.bpm || null,
+                                  source: 'api',
+                                  fetchedAt: new Date().toISOString(),
+                                }));
+                                setIsDirty(true);
+                                setEpidemicResults([]);
+                                setEpidemicQuery('');
+                              }}
+                              className="w-full px-3 py-2 flex items-center gap-2.5 text-left hover:bg-surface-2/70 transition-colors cursor-pointer"
+                            >
+                              {track.coverUrl ? (
+                                <img
+                                  src={track.coverUrl}
+                                  alt={track.title}
+                                  className="w-9 h-9 rounded-[7px] object-cover shrink-0 bg-surface-2"
+                                />
+                              ) : (
+                                <div className="w-9 h-9 rounded-[7px] bg-surface-2 flex items-center justify-center shrink-0 text-ink">
+                                  <ProviderGlyph provider="epidemic" size={16} />
+                                </div>
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <p className="text-[13px] font-medium text-ink truncate">
+                                  {track.title}
+                                </p>
+                                <p className="text-[11.5px] text-muted truncate">
+                                  {track.artist || 'Epidemic Sound'}
+                                  {track.durationSec
+                                    ? ` · ${Math.floor(track.durationSec / 60)}:${String(
+                                        Math.floor(track.durationSec % 60)
+                                      ).padStart(2, '0')}`
+                                    : ''}
+                                </p>
+                              </div>
+                              <span className="text-[11px] font-semibold text-ink shrink-0">
+                                Use track
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+
                 {urlError && (
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[color:var(--error,#B3261E)]">
                     <span className="inline-flex items-center gap-1.5">
@@ -1329,33 +1414,58 @@ export const PlatformBlockEditor: React.FC<PlatformBlockEditorProps> = ({
                 {(providerDef.supportsOAuth || Boolean(oauthAvailability?.[provider])) && (
                   <div className="flex items-center justify-between gap-2 pt-0.5">
                     {meta.connectedViaOAuth ? (
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] text-[12px] font-medium ${
-                            meta.needsAttention
-                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                              : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                          }`}
-                        >
-                          <CheckCircle2 size={12} />
-                          <span>{meta.needsAttention ? 'Needs reconnecting' : 'Connected'}</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={handleConnectAccount}
-                          disabled={isConnecting}
-                          className="text-[12px] font-medium text-muted hover:text-ink underline underline-offset-2 cursor-pointer"
-                        >
-                          Reconnect
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleDisconnectAccount}
-                          className="inline-flex items-center gap-1 text-[12px] font-medium text-muted hover:text-ink cursor-pointer"
-                        >
-                          <Unplug size={12} />
-                          <span>Disconnect</span>
-                        </button>
+                      <div className="flex flex-col gap-1.5 w-full">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] text-[12px] font-medium ${
+                              meta.needsAttention
+                                ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                            }`}
+                          >
+                            <CheckCircle2 size={12} />
+                            <span>{meta.needsAttention ? 'Needs reconnecting' : 'Connected'}</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleConnectAccount}
+                            disabled={isConnecting}
+                            className="text-[12px] font-medium text-muted hover:text-ink underline underline-offset-2 cursor-pointer"
+                          >
+                            {isConnecting ? 'Connecting...' : 'Reconnect'}
+                          </button>
+                          {isConnecting && (
+                            <button
+                              type="button"
+                              onClick={() => oauthConnect.cancel()}
+                              className="text-[12px] font-medium text-muted hover:text-ink cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={handleDisconnectAccount}
+                            className="inline-flex items-center gap-1 text-[12px] font-medium text-muted hover:text-ink cursor-pointer"
+                          >
+                            <Unplug size={12} />
+                            <span>Disconnect</span>
+                          </button>
+                        </div>
+                        {oauthConnect.pendingAuthUrl && (
+                          <div className="flex justify-start">
+                            <a
+                              href={oauthConnect.pendingAuthUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[12px] font-semibold text-ink underline underline-offset-2"
+                            >
+                              {oauthConnect.popupBlocked
+                                ? `Popup blocked — open ${providerDef.name} sign-in`
+                                : `Open ${providerDef.name} sign-in in new tab`}
+                            </a>
+                          </div>
+                        )}
                       </div>
                     ) : (
                       <div className="flex flex-col gap-1.5 w-full">
@@ -1363,33 +1473,46 @@ export const PlatformBlockEditor: React.FC<PlatformBlockEditorProps> = ({
                           <span className="text-[12px] text-muted truncate">
                             {providerDef.oauthCopy || `Connect ${providerDef.name} to load profile details.`}
                           </span>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={handleConnectAccount}
-                            disabled={isConnecting}
-                            className="shrink-0 text-ink"
-                          >
-                            {isConnecting ? (
-                              <>
-                                <Loader2 size={13} className="animate-spin mr-1" />
-                                <span>Connecting...</span>
-                              </>
-                            ) : (
-                              'Connect account'
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {oauthConnect.connectingProvider === provider && (
+                              <button
+                                type="button"
+                                onClick={() => oauthConnect.cancel()}
+                                className="text-[12px] font-medium text-muted hover:text-ink px-2 py-1 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
                             )}
-                          </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={handleConnectAccount}
+                              disabled={isConnecting}
+                              className="shrink-0 text-ink"
+                            >
+                              {isConnecting ? (
+                                <>
+                                  <Loader2 size={13} className="animate-spin mr-1" />
+                                  <span>Connecting...</span>
+                                </>
+                              ) : (
+                                'Connect account'
+                              )}
+                            </Button>
+                          </div>
                         </div>
-                        {pendingAuthUrl && (
+                        {oauthConnect.pendingAuthUrl && (
                           <div className="flex justify-end">
                             <a
-                              href={pendingAuthUrl}
+                              href={oauthConnect.pendingAuthUrl}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="text-[12px] font-semibold text-ink underline underline-offset-2"
                             >
-                              Open {providerDef.name} sign-in in new tab
+                              {oauthConnect.popupBlocked
+                                ? `Popup blocked — open ${providerDef.name} sign-in`
+                                : `Open ${providerDef.name} sign-in in new tab`}
                             </a>
                           </div>
                         )}
@@ -1512,7 +1635,7 @@ export const PlatformBlockEditor: React.FC<PlatformBlockEditorProps> = ({
                     value={effectiveLook}
                     onChange={(nextLook) => updateMeta({ lookStyle: nextLook })}
                     brandColor={providerDef.brandColor}
-                    pageBg={activeVibe.tokens.bg}
+                    pageBg={themeContract.baseBg}
                     pageSurface={effectiveTokens.buttonBg}
                     pageText={effectiveTokens.buttonText}
                     pageBorder={effectiveTokens.buttonBorder}

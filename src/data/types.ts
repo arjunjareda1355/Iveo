@@ -63,6 +63,7 @@ export type EmbedProvider =
   | 'snapchat'
   | 'linktree'
   | 'bluesky'
+  | 'epidemic'
   | 'coffee'
   | 'generic';
 export type LinkAnimation = 'none' | 'pulse' | 'shimmer' | 'bounce' | 'glow';
@@ -121,12 +122,26 @@ export interface EmbedMetaData {
   staleSnapshot?: boolean;
   source?: 'api' | 'oembed' | 'opengraph' | 'manual';
   fetchedAt?: string | null;
+  audioUrl?: string | null;
+  trackId?: string | null;
+  durationSec?: number | null;
+  bpm?: number | null;
   override?: {
     title?: string | null;
     subtitle?: string | null;
     description?: string | null;
     imageUrl?: string | null;
   };
+}
+
+export interface HeaderStyleConfig {
+  placement?: 'top' | 'list';
+  align?: 'left' | 'center' | 'right';
+  font?: string | null;
+  size?: 'sm' | 'md' | 'lg';
+  bold?: boolean;
+  underline?: boolean;
+  uppercase?: boolean;
 }
 
 export type SignupCollectMode = 'email' | 'phone' | 'both';
@@ -326,6 +341,7 @@ export interface Block {
   location?: LocationConfig | null;
   download?: DownloadConfig | null;
   bluesky?: BlueskyConfig | null;
+  headerStyle?: HeaderStyleConfig | null;
   animation?: LinkAnimation | null;
   badge?: string | null;
   isProtected?: boolean;
@@ -361,6 +377,7 @@ export interface PublicBlock {
   location?: LocationConfig | null;
   download?: DownloadConfig | null;
   bluesky?: BlueskyConfig | null;
+  headerStyle?: HeaderStyleConfig | null;
   animation?: LinkAnimation | null;
   badge?: string | null;
 }
@@ -390,6 +407,7 @@ export interface PageBlock {
   location?: LocationConfig | null;
   download?: DownloadConfig | null;
   bluesky?: BlueskyConfig | null;
+  headerStyle?: HeaderStyleConfig | null;
   animation?: LinkAnimation | null;
   badge?: string | null;
   startAt?: string | null;

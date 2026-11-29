@@ -38,6 +38,7 @@ describe('embedLooks & unified 5-look design system', () => {
     'twitch',
     'snapchat',
     'coffee',
+    'epidemic',
   ];
 
   it('exposes the 7 canonical card looks consistently across providers', () => {
@@ -98,6 +99,7 @@ describe('embedLooks & unified 5-look design system', () => {
     assert.equal(isSocialEmbedProvider('twitch'), true);
     assert.equal(isSocialEmbedProvider('snapchat'), true);
     assert.equal(isSocialEmbedProvider('coffee'), true);
+    assert.equal(isSocialEmbedProvider('epidemic'), true);
 
     assert.equal(isSocialEmbedProvider('youtube'), false);
     assert.equal(isSocialEmbedProvider('spotify'), false);
@@ -132,12 +134,12 @@ describe('embedLooks & unified 5-look design system', () => {
     assert.equal(getDefaultEmbedCtaLabel('snapchat', 'spotlight'), 'Watch');
   });
 
-  it('enforces WCAG AA contrast across all 12 vibes x 7 looks x 16 platform providers', () => {
+  it('enforces WCAG AA contrast across all 12 vibes x 7 looks x 17 platform providers', () => {
     const platformDefs = listPlatformProviders();
     const looks: CardLookStyle[] = CARD_LOOK_OPTIONS.map((o) => o.id);
     assert.equal(VIBES.length, 12);
     assert.equal(looks.length, 7);
-    assert.equal(platformDefs.length, 16);
+    assert.equal(platformDefs.length, 17);
 
     for (const vibe of VIBES) {
       const { tokens } = vibe;

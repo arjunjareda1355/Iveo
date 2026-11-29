@@ -66,6 +66,7 @@ export const ProfilesTab: React.FC = () => {
         (isSocialEmbedProvider(b.embedProvider) ||
           b.embedProvider === 'spotify' ||
           b.embedProvider === 'soundcloud' ||
+          b.embedProvider === 'epidemic' ||
           b.embedProvider === 'youtube')
       ) {
         return true;

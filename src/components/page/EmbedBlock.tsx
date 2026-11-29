@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Play,
+  Pause,
+  AudioLines,
   Music,
   Headphones,
   Github,
@@ -169,6 +171,8 @@ export const ProviderGlyph: React.FC<{ provider: string; size?: number }> = ({
       return <SnapchatIcon size={Math.max(12, size - 1)} />;
     case 'coffee':
       return <Coffee size={size} strokeWidth={1.8} />;
+    case 'epidemic':
+      return <AudioLines size={size} strokeWidth={1.9} />;
     default:
       return <Globe size={size} strokeWidth={1.7} />;
   }
@@ -300,7 +304,12 @@ export const EmbedBlock: React.FC<EmbedBlockProps> = ({
 
   const [avatarError, setAvatarError] = useState(false);
   const [coverError, setCoverError] = useState(false);
+  const [audioPlaying, setAudioPlaying] = useState(false);
+  const [audioCurrentSec, setAudioCurrentSec] = useState(0);
+  const [audioDurationSec, setAudioDurationSec] = useState<number>(meta?.durationSec || 0);
+  const [audioError, setAudioError] = useState(false);
   const pinterestContainerRef = useRef<HTMLDivElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const effectivePictureUrl =
     meta?.override?.imageUrl?.trim() ||
@@ -314,6 +323,21 @@ export const EmbedBlock: React.FC<EmbedBlockProps> = ({
   useEffect(() => {
     setCoverError(false);
   }, [meta?.coverUrl, meta?.override?.imageUrl]);
+
+  useEffect(() => {
+    if (meta?.durationSec && meta.durationSec > 0) {
+      setAudioDurationSec(meta.durationSec);
+    }
+  }, [meta?.durationSec]);
+
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el) return;
+    if (activeEmbedId && activeEmbedId !== block.id && !el.paused) {
+      el.pause();
+      setAudioPlaying(false);
+    }
+  }, [activeEmbedId, block.id]);
 
   //Corners override (LK-11)
   const resolvedBaseCornerPx =
@@ -340,13 +364,17 @@ export const EmbedBlock: React.FC<EmbedBlockProps> = ({
 
   // Surface & color tokens with contrast guards (LK-4..LK-7, LK-10)
   const pageBgHex = resolveCssColorToHex(tokens.bg, '#FFFFFF');
+  const isTransparentMatchSurface =
+    look === 'match_page' && surfaceStyle?.backgroundColor === 'transparent';
   const vibeSurfaceCss =
     surfaceStyle?.backgroundColor && surfaceStyle.backgroundColor !== 'transparent'
       ? String(surfaceStyle.backgroundColor)
       : tokens.buttonBg === 'transparent'
         ? tokens.bg
         : tokens.buttonBg;
-  const vibeSurfaceHex = resolveCssColorToHex(vibeSurfaceCss, pageBgHex);
+  const vibeSurfaceHex = isTransparentMatchSurface
+    ? pageBgHex
+    : resolveCssColorToHex(vibeSurfaceCss, pageBgHex);
   const cardTextOnSurface = ensureContrastText(
     surfaceStyle?.color ? String(surfaceStyle.color) : tokens.text,
     vibeSurfaceHex,
@@ -466,6 +494,256 @@ export const EmbedBlock: React.FC<EmbedBlockProps> = ({
   }, [embedMode, displayAs, provider, isActivePlayer, playerSize]);
 
   if (displayAs === 'player') {
+    // 0. Native on-page audio player for Epidemic Sound songs (plays directly on user page first)
+    if (provider === 'epidemic') {
+      const trackIdentifier = meta?.trackId || strictParsed?.identifier || '';
+      const streamSrc = `/api/integrations/epidemic/stream?${new URLSearchParams({
+        ...(trackIdentifier ? { trackId: trackIdentifier } : {}),
+        ...(canonicalUrl && canonicalUrl !== '#' ? { url: canonicalUrl } : {}),
+        ...(meta?.audioUrl ? { audioUrl: meta.audioUrl } : {}),
+      }).toString()}`;
+
+      const formatSec = (sec: number) => {
+        if (!Number.isFinite(sec) || sec <= 0) return '0:00';
+        const m = Math.floor(sec / 60);
+        const s = Math.floor(sec % 60);
+        return `${m}:${s < 10 ? '0' : ''}${s}`;
+      };
+
+      const totalSec = audioDurationSec > 0 ? audioDurationSec : meta?.durationSec || 0;
+      const progressPct =
+        totalSec > 0 ? Math.min(100, Math.max(0, (audioCurrentSec / totalSec) * 100)) : 0;
+
+      const epSurfaceBg = isTransparentMatchSurface ? 'transparent' : vibeSurfaceCss;
+      const epText = cardTextOnSurface;
+      const epMuted = cardMutedOnSurface;
+      const epPlayBtnBg = look === 'match_page' ? buttonFillColor : providerDef.brandColor;
+      const epPlayBtnText = ensureContrastText(
+        providerDef.brandTextOnFill,
+        epPlayBtnBg,
+        4.5,
+        vibeSurfaceHex
+      );
+
+      const handleToggleEpidemicAudio = () => {
+        if (embedMode === 'placeholder') return;
+        const el = audioRef.current;
+        if (!el) return;
+        if (!el.paused) {
+          el.pause();
+          setAudioPlaying(false);
+          return;
+        }
+        onActivate(block.id);
+        onLinkClick?.(block);
+        setAudioError(false);
+        el.play()
+          .then(() => setAudioPlaying(true))
+          .catch(() => {
+            setAudioError(true);
+            setAudioPlaying(false);
+          });
+      };
+
+      const handleSeekEpidemic = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const nextTime = Number(e.target.value);
+        setAudioCurrentSec(nextTime);
+        if (audioRef.current && Number.isFinite(nextTime)) {
+          audioRef.current.currentTime = nextTime;
+        }
+      };
+
+      return (
+        <div
+          className="w-full overflow-hidden transition-all duration-150 flex flex-col gap-3 text-left"
+          style={{
+            backgroundColor: epSurfaceBg,
+            ...(surfaceStyle?.backgroundImage && look === 'match_page'
+              ? { backgroundImage: surfaceStyle.backgroundImage }
+              : {}),
+            color: epText,
+            border:
+              surfaceStyle?.border && look === 'match_page'
+                ? surfaceStyle.border
+                : `1px solid ${tokens.buttonBorder || hexWithAlpha(epText, 0.16)}`,
+            ...(surfaceStyle?.boxShadow ? { boxShadow: surfaceStyle.boxShadow } : {}),
+            ...(surfaceStyle?.backdropFilter && look === 'match_page'
+              ? {
+                  backdropFilter: surfaceStyle.backdropFilter,
+                  WebkitBackdropFilter:
+                    surfaceStyle.WebkitBackdropFilter || surfaceStyle.backdropFilter,
+                }
+              : {}),
+            borderRadius: `${cardRadius}px`,
+            fontFamily: fontFamily || vibe.fontFamily,
+            padding: `${Math.round((playerSize === 'compact' ? 12 : 16) * scale)}px`,
+          }}
+        >
+          {embedMode === 'live' && (
+            <audio
+              ref={audioRef}
+              src={streamSrc}
+              preload="none"
+              onLoadedMetadata={(e) => {
+                const dur = e.currentTarget.duration;
+                if (Number.isFinite(dur) && dur > 0) setAudioDurationSec(dur);
+              }}
+              onTimeUpdate={(e) => {
+                setAudioCurrentSec(e.currentTarget.currentTime);
+              }}
+              onEnded={() => {
+                setAudioPlaying(false);
+                setAudioCurrentSec(0);
+              }}
+              onError={() => {
+                setAudioPlaying(false);
+                setAudioError(true);
+              }}
+            />
+          )}
+
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0 flex-1">
+              {showPicture && effectivePictureUrl && !avatarError ? (
+                <img
+                  src={effectivePictureUrl}
+                  alt={rawTitle}
+                  width={playerSize === 'compact' ? 46 : 56}
+                  height={playerSize === 'compact' ? 46 : 56}
+                  referrerPolicy="no-referrer"
+                  loading="lazy"
+                  onError={() => setAvatarError(true)}
+                  className="object-cover shrink-0 bg-black/10 rounded-[10px]"
+                  style={{
+                    width: `${Math.round((playerSize === 'compact' ? 46 : 56) * scale)}px`,
+                    height: `${Math.round((playerSize === 'compact' ? 46 : 56) * scale)}px`,
+                  }}
+                />
+              ) : (
+                <div
+                  className="shrink-0 flex items-center justify-center rounded-[10px]"
+                  style={{
+                    width: `${Math.round((playerSize === 'compact' ? 46 : 56) * scale)}px`,
+                    height: `${Math.round((playerSize === 'compact' ? 46 : 56) * scale)}px`,
+                    backgroundColor: hexWithAlpha(guardedAccent, 0.14),
+                    color: guardedAccent,
+                  }}
+                >
+                  <ProviderGlyph provider="epidemic" size={Math.round(20 * scale)} />
+                </div>
+              )}
+
+              <div className="min-w-0 flex-1">
+                <div
+                  dir="auto"
+                  title={rawTitle}
+                  className="font-semibold truncate leading-[21px]"
+                  style={{ fontSize: `${Math.max(13, Math.round(15 * scale))}px`, color: epText }}
+                >
+                  {rawTitle}
+                </div>
+                <div
+                  dir="auto"
+                  className="truncate leading-[18px] mt-0.5 flex items-center gap-2"
+                  style={{ fontSize: `${Math.max(11.5, Math.round(13 * scale))}px`, color: epMuted }}
+                >
+                  <span className="truncate">{rawSubtitle || 'Epidemic Sound'}</span>
+                  {meta?.bpm ? (
+                    <span className="shrink-0 text-[11px] opacity-80">{meta.bpm} BPM</span>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleToggleEpidemicAudio}
+              aria-label={audioPlaying ? `Pause ${rawTitle}` : `Play ${rawTitle}`}
+              className="shrink-0 flex items-center justify-center rounded-full cursor-pointer transition-transform active:scale-95"
+              style={{
+                width: `${Math.round(42 * scale)}px`,
+                height: `${Math.round(42 * scale)}px`,
+                backgroundColor: epPlayBtnBg,
+                color: epPlayBtnText,
+              }}
+            >
+              {audioPlaying ? (
+                <Pause size={Math.round(16 * scale)} fill="currentColor" />
+              ) : (
+                <Play size={Math.round(16 * scale)} fill="currentColor" className="ml-0.5" />
+              )}
+            </button>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center gap-2.5">
+              <span
+                className="text-[11px] tabular-nums shrink-0"
+                style={{ color: epMuted }}
+              >
+                {formatSec(audioCurrentSec)}
+              </span>
+              <div className="relative flex-1 flex items-center h-4">
+                <div
+                  className="w-full h-1.5 rounded-full overflow-hidden"
+                  style={{ backgroundColor: hexWithAlpha(epText, 0.16) }}
+                >
+                  <div
+                    className="h-full rounded-full transition-all duration-100"
+                    style={{
+                      width: `${progressPct}%`,
+                      backgroundColor: epPlayBtnBg,
+                    }}
+                  />
+                </div>
+                {embedMode === 'live' && totalSec > 0 && (
+                  <input
+                    type="range"
+                    min={0}
+                    max={totalSec}
+                    step={0.5}
+                    value={audioCurrentSec}
+                    onChange={handleSeekEpidemic}
+                    aria-label={`Seek ${rawTitle}`}
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                  />
+                )}
+              </div>
+              <span
+                className="text-[11px] tabular-nums shrink-0"
+                style={{ color: epMuted }}
+              >
+                {totalSec > 0 ? formatSec(totalSec) : '--:--'}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <span className="text-[11px] truncate" style={{ color: epMuted }}>
+                {audioError
+                  ? 'Preview stream unavailable — open track below'
+                  : showPlatformLabel
+                    ? 'Epidemic Sound'
+                    : ''}
+              </span>
+              {canonicalUrl !== '#' && (
+                <a
+                  href={canonicalUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => onLinkClick?.(block)}
+                  className="inline-flex items-center gap-1 text-[11.5px] font-medium hover:underline shrink-0"
+                  style={{ color: epText }}
+                >
+                  <span>{ctaText}</span>
+                  <ExternalLink size={10} />
+                </a>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     const embedSrc = strictParsed?.embedSrc || smartDetected?.embedSrc || null;
     const basePlayerHeight =
       provider === 'spotify'
@@ -579,7 +857,7 @@ export const EmbedBlock: React.FC<EmbedBlockProps> = ({
       <div
         className="w-full overflow-hidden transition-all duration-150 flex flex-col justify-between text-left"
         style={{
-          backgroundColor: vibeSurfaceCss,
+          backgroundColor: isTransparentMatchSurface ? 'transparent' : vibeSurfaceCss,
           ...(look === 'match_page' && surfaceStyle?.backgroundImage
             ? { backgroundImage: surfaceStyle.backgroundImage }
             : {}),
@@ -588,9 +866,7 @@ export const EmbedBlock: React.FC<EmbedBlockProps> = ({
             look === 'match_page' && surfaceStyle?.border
               ? surfaceStyle.border
               : `1px solid ${tokens.buttonBorder || hexWithAlpha(facadeText, 0.16)}`,
-          ...(look === 'match_page' && surfaceStyle?.boxShadow
-            ? { boxShadow: surfaceStyle.boxShadow }
-            : {}),
+          ...(surfaceStyle?.boxShadow ? { boxShadow: surfaceStyle.boxShadow } : {}),
           ...(look === 'match_page' && surfaceStyle?.backdropFilter
             ? {
                 backdropFilter: surfaceStyle.backdropFilter,
@@ -737,7 +1013,9 @@ export const EmbedBlock: React.FC<EmbedBlockProps> = ({
   const resolvedCardBg =
     look === 'glass' && glassCfg
       ? glassCfg.backgroundCss
-      : vibeSurfaceCss;
+      : isTransparentMatchSurface
+        ? 'transparent'
+        : vibeSurfaceCss;
   const resolvedSurfaceHex =
     look === 'glass' && glassCfg
       ? resolveCssColorToHex(glassCfg.backgroundCss, pageBgHex)
@@ -759,16 +1037,23 @@ export const EmbedBlock: React.FC<EmbedBlockProps> = ({
     tokens.buttonBorder && tokens.buttonBorder !== 'transparent'
       ? resolveCssColorToHex(tokens.buttonBorder, pageBgHex)
       : hexWithAlpha(textPrimary, 0.16);
+  const brandTintBaseHex = normalizeHexColor(rawChosenAccent) || providerDef.brandColor;
   const brandTintedBorder = hexWithAlpha(
     ensureUiAccentContrast(rawChosenAccent, pageBgHex, textPrimary, 2.2, pageBgHex),
-    0.34
+    0.42
   );
+  const brandBgTint = `linear-gradient(135deg, ${hexWithAlpha(
+    brandTintBaseHex,
+    resolvedSurfaceHex === '#FFFFFF' ? 0.06 : 0.14
+  )} 0%, transparent 65%)`;
 
   const cardContainerStyle: React.CSSProperties = {
     backgroundColor: resolvedCardBg,
     ...(look === 'match_page' && surfaceStyle?.backgroundImage
       ? { backgroundImage: surfaceStyle.backgroundImage }
-      : {}),
+      : look === 'brand'
+        ? { backgroundImage: brandBgTint }
+        : {}),
     color: textPrimary,
     border:
       look === 'match_page' && surfaceStyle?.border
@@ -780,7 +1065,10 @@ export const EmbedBlock: React.FC<EmbedBlockProps> = ({
                 ? glassCfg.borderColor
                 : defaultBorderHex
           }`,
-    ...(look === 'match_page' && surfaceStyle?.boxShadow
+    ...(look === 'match_page' && surfaceStyle?.borderBottom
+      ? { borderBottom: surfaceStyle.borderBottom }
+      : {}),
+    ...(surfaceStyle?.boxShadow && surfaceStyle.boxShadow !== 'none'
       ? { boxShadow: surfaceStyle.boxShadow }
       : {}),
     borderRadius: `${cardRadius}px`,

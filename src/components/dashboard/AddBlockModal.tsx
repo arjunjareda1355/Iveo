@@ -25,6 +25,7 @@ import {
   Github,
   Linkedin,
   ArrowRight,
+  AudioLines,
 } from 'lucide-react';
 import { BottomSheet } from '../ui/BottomSheet';
 import { ProBadge } from '../plan/ProBadge';
@@ -61,6 +62,7 @@ export type FeatureType =
   | 'embed_snapchat'
   | 'embed_bluesky'
   | 'bluesky'
+  | 'embed_epidemic'
   | 'embed_linktree'
   | 'vcard'
   | 'signup'
@@ -263,6 +265,15 @@ const FEATURES: FeatureOption[] = [
     iconBg: 'bg-orange-50',
     iconColor: 'text-orange-600',
     proRequired: true,
+  },
+  {
+    id: 'embed_epidemic',
+    title: 'Epidemic Sound song or artist',
+    description: 'Search songs or link your artist profile to play right on your page',
+    category: 'players',
+    icon: AudioLines,
+    iconBg: 'bg-stone-900',
+    iconColor: 'text-white',
   },
   {
     id: 'download',
@@ -499,7 +510,7 @@ export const AddBlockModal: React.FC<AddBlockModalProps> = ({
             />
             <input
               type="text"
-              placeholder="Search blocks (twitch, snapchat, spotify, pinterest, youtube)..."
+              placeholder="Search blocks (twitch, epidemic, spotify, pinterest, youtube)..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full h-11 pl-9 pr-3 bg-surface-2 border border-border rounded-[12px] text-[14px] text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-ink"

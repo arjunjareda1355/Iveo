@@ -5,6 +5,14 @@ import 'dotenv/config';
  * Never import from src/.
  */
 
+function forceHttpsIfRemote(rawUrl: string): string {
+  const u = new URL(rawUrl);
+  const hostname = u.hostname.toLowerCase();
+  const isLocal = hostname === 'localhost' || hostname.startsWith('127.') || hostname === '0.0.0.0';
+  const proto = isLocal ? u.protocol : 'https:';
+  return `${proto}//${u.host}`;
+}
+
 export function getSiteOrigin(request?: Request): string {
   const envOrigin =
     process.env.SITE_URL?.trim() ||
@@ -14,7 +22,7 @@ export function getSiteOrigin(request?: Request): string {
     try {
       const u = new URL(envOrigin);
       if (u.protocol === 'https:' || u.protocol === 'http:') {
-        return `${u.protocol}//${u.host}`;
+        return forceHttpsIfRemote(u.toString());
       }
     } catch {
       // Fallback to host header
@@ -22,11 +30,13 @@ export function getSiteOrigin(request?: Request): string {
   }
 
   if (request) {
-    const proto = request.headers.get('x-forwarded-proto') || 'https';
-    const host = request.headers.get('x-forwarded-host') || request.headers.get('host');
+    const rawProto = (request.headers.get('x-forwarded-proto') || 'https').split(',')[0].trim().toLowerCase();
+    const proto = rawProto === 'http' || rawProto === 'https' ? rawProto : 'https';
+    const rawHost = request.headers.get('x-forwarded-host') || request.headers.get('host');
+    const host = rawHost ? rawHost.split(',')[0].trim() : '';
     if (host) {
-      const resolvedProto = host.includes('localhost') || host.startsWith('127.') ? proto : 'https';
-      return `${resolvedProto}://${host}`;
+      const isLocal = host.includes('localhost') || host.startsWith('127.');
+      return `${isLocal ? proto : 'https'}://${host}`;
     }
   }
 
@@ -43,7 +53,7 @@ export function getGscSiteUrl(): string | undefined {
   try {
     const u = new URL(raw);
     if (u.protocol === 'https:' || u.protocol === 'http:') {
-      return `${u.protocol}//${u.host}/`;
+      return `${forceHttpsIfRemote(u.toString())}/`;
     }
   } catch {}
   return undefined;
@@ -59,8 +69,8 @@ export function getCanonicalSiteOrigin(): string {
   if (explicitOrigin) {
     try {
       const u = new URL(explicitOrigin);
-      if ((u.protocol === 'https:' || u.protocol === 'http:') && !u.host.includes('localhost')) {
-        return `${u.protocol}//${u.host}`;
+      if ((u.protocol === 'https:' || u.protocol === 'http:') && !u.host.includes('localhost') && !u.host.startsWith('127.')) {
+        return `https://${u.host}`;
       }
     } catch {}
   }
@@ -74,8 +84,8 @@ export function getCanonicalSiteOrigin(): string {
     } else {
       try {
         const u = new URL(gscSite);
-        if ((u.protocol === 'https:' || u.protocol === 'http:') && !u.host.includes('localhost')) {
-          return `${u.protocol}//${u.host}`;
+        if ((u.protocol === 'https:' || u.protocol === 'http:') && !u.host.includes('localhost') && !u.host.startsWith('127.')) {
+          return `https://${u.host}`;
         }
       } catch {}
     }

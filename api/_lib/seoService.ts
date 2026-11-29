@@ -25,6 +25,20 @@ export const MAIN_SEO_DESCRIPTION =
 
 export const DEFAULT_SITEMAP_PAGE_SIZE = 50000;
 
+function ensureHttpsOrigin(origin: string): string {
+  const raw = String(origin || '').trim().replace(/\/+$/, '');
+  if (!raw) return getCanonicalSiteOrigin();
+  try {
+    const parsed = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+    const host = parsed.hostname.toLowerCase();
+    const isLocal = host === 'localhost' || host === '127.0.0.1' || host.endsWith('.localhost');
+    if (!isLocal) parsed.protocol = 'https:';
+    return parsed.origin;
+  } catch {
+    return getCanonicalSiteOrigin();
+  }
+}
+
 export interface SeoUnifiedProfile {
   username: string;
   displayName: string;
@@ -544,6 +558,7 @@ export async function buildProfileSeoPayload(
       location: b.location || null,
       download: b.download || null,
       bluesky: b.bluesky || null,
+      headerStyle: b.headerStyle || null,
     }));
 
   const ssrBootstrapPayload = {
@@ -743,7 +758,7 @@ export function buildNotFoundProfileResult(origin: string, cleanSegment: string)
 }
 
 export function buildRobotsTxt(origin: string): string {
-  const cleanOrigin = origin.replace(/\/$/, '');
+  const cleanOrigin = ensureHttpsOrigin(origin);
   return [
     'User-agent: *',
     'Allow: /',
@@ -774,7 +789,7 @@ export interface SitemapEntry {
 }
 
 export async function collectStaticSitemapEntries(origin: string): Promise<SitemapEntry[]> {
-  const cleanOrigin = origin.replace(/\/$/, '');
+  const cleanOrigin = ensureHttpsOrigin(origin);
   const today = new Date().toISOString().split('T')[0];
   const entries = new Map<string, SitemapEntry>();
 
@@ -802,7 +817,7 @@ export async function collectProfileSitemapEntries(origin: string): Promise<{
   indexableProfiles: number;
   excludedProfiles: number;
 }> {
-  const cleanOrigin = origin.replace(/\/$/, '');
+  const cleanOrigin = ensureHttpsOrigin(origin);
   const today = new Date().toISOString().split('T')[0];
   const entries = new Map<string, SitemapEntry>();
 
@@ -867,7 +882,7 @@ function renderUrlsetXml(entries: SitemapEntry[]): string {
 }
 
 export async function generatePagesSitemapXml(origin: string): Promise<{ xml: string; totalUrls: number }> {
-  const cleanOrigin = origin.replace(/\/$/, '');
+  const cleanOrigin = ensureHttpsOrigin(origin);
   const entries = await collectStaticSitemapEntries(cleanOrigin);
   const xml = renderUrlsetXml(entries);
   sitemapState.cachedXml.set('pages', { xml, createdAt: Date.now() });
@@ -879,7 +894,7 @@ export async function generateProfilesSitemapXml(
   pageNum: number = 1,
   pageSize: number = DEFAULT_SITEMAP_PAGE_SIZE
 ): Promise<{ xml: string; found: boolean; totalProfiles: number }> {
-  const cleanOrigin = origin.replace(/\/$/, '');
+  const cleanOrigin = ensureHttpsOrigin(origin);
   const { entries } = await collectProfileSitemapEntries(cleanOrigin);
   const start = (pageNum - 1) * pageSize;
   if (pageNum < 1 || (entries.length > 0 && start >= entries.length) || (entries.length === 0 && pageNum > 1)) {
@@ -894,7 +909,7 @@ export async function generateSitemapXml(
   origin: string,
   pageSize: number = DEFAULT_SITEMAP_PAGE_SIZE
 ): Promise<{ xml: string; totalUrls: number; pages: number; isIndex: boolean }> {
-  const cleanOrigin = origin.replace(/\/$/, '');
+  const cleanOrigin = ensureHttpsOrigin(origin);
   const [staticEntries, profileResult] = await Promise.all([
     collectStaticSitemapEntries(cleanOrigin),
     collectProfileSitemapEntries(cleanOrigin),
@@ -956,7 +971,7 @@ export async function generateSitemapPageXml(
 }
 
 export async function buildLlmsTxt(origin: string): Promise<string> {
-  const cleanOrigin = origin.replace(/\/$/, '');
+  const cleanOrigin = ensureHttpsOrigin(origin);
   const profiles = await getAllUnifiedProfiles();
   const eligible = profiles.filter((p) => evaluateProfileIndexability(p).indexable).slice(0, 50);
 

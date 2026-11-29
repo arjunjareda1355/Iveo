@@ -260,6 +260,11 @@ export const PageRenderer: React.FC<PageRendererProps> = ({
   const [activeEmbedId, setActiveEmbedId] = useState<string | null>(null);
   const [avatarError, setAvatarError] = useState(false);
 
+  const blockHeaderFonts = (blocks || [])
+    .map((b) => b.headerStyle?.font)
+    .filter((f): f is string => Boolean(f));
+  const blockHeaderFontsKey = blockHeaderFonts.join(',');
+
   // Load any customized Google Fonts used on this page
   React.useEffect(() => {
     loadGoogleFonts([
@@ -270,7 +275,9 @@ export const PageRenderer: React.FC<PageRendererProps> = ({
       profile?.fontSettings?.bioFont,
       profile?.fontSettings?.buttonFont,
       profile?.businessCard?.fontId,
+      ...blockHeaderFonts,
     ]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     resolvedV2?.typography.name.family,
     resolvedV2?.typography.bio.family,
@@ -279,6 +286,7 @@ export const PageRenderer: React.FC<PageRendererProps> = ({
     profile?.fontSettings?.bioFont,
     profile?.fontSettings?.buttonFont,
     profile?.businessCard?.fontId,
+    blockHeaderFontsKey,
   ]);
 
   // Reset avatar error when avatarUrl changes
@@ -322,6 +330,44 @@ export const PageRenderer: React.FC<PageRendererProps> = ({
           position: idx,
         };
       });
+
+  const topHeaders = displayBlocks.filter(
+    (b) => b.kind === 'header' && b.headerStyle?.placement === 'top'
+  );
+  const listBlocks = displayBlocks.filter(
+    (b) => !(b.kind === 'header' && b.headerStyle?.placement === 'top')
+  );
+
+  const renderStyledHeader = (block: PageBlock, idx: number, isTopPlacement = false) => {
+    const hs = block.headerStyle || {};
+    const align = hs.align || 'center';
+    const baseSizePx = hs.size === 'sm' ? 13 : hs.size === 'lg' ? 19 : 15;
+    const isBold = hs.bold !== false;
+    const isUnderline = Boolean(hs.underline);
+    const isUppercase = Boolean(hs.uppercase);
+    const headerFont = hs.font ? getFontCssFamily(hs.font, nameFontFamily) : nameFontFamily;
+
+    return (
+      <div
+        key={block.id}
+        className={`w-full col-span-full ${
+          isTopPlacement ? 'pb-2' : 'pt-2 pb-1'
+        } ${isUppercase ? 'uppercase tracking-wider' : ''} ${entranceClass}`}
+        style={{
+          textAlign: align,
+          fontSize: `${Math.max(12, Math.round(baseSizePx * scale))}px`,
+          fontWeight: isBold ? 700 : 500,
+          textDecoration: isUnderline ? 'underline' : 'none',
+          textUnderlineOffset: isUnderline ? '4px' : undefined,
+          color: tokens.text,
+          fontFamily: headerFont,
+          animationDelay: entranceClass ? `${Math.min(idx, 6) * 40}ms` : undefined,
+        }}
+      >
+        {block.title}
+      </div>
+    );
+  };
 
   let imageCounter = 0;
 
@@ -384,6 +430,13 @@ export const PageRenderer: React.FC<PageRendererProps> = ({
           isLeftHeader ? 'items-start' : 'items-center'
         }`}
       >
+        {/* Top-placed Section Headers */}
+        {topHeaders.length > 0 && (
+          <div className="w-full flex flex-col gap-1 mb-2.5">
+            {topHeaders.map((hdr, idx) => renderStyledHeader(hdr, idx, true))}
+          </div>
+        )}
+
         {/* Hero Banner Strip when header === 'hero' */}
         {isHeroHeader && (
           <div
@@ -674,23 +727,10 @@ export const PageRenderer: React.FC<PageRendererProps> = ({
           gap: `${linkGapPx}px`,
         }}
       >
-        {displayBlocks.map((block, idx) => {
+        {listBlocks.map((block, idx) => {
           // 1. Header
           if (block.kind === 'header') {
-            return (
-              <div
-                key={block.id}
-                className={`w-full col-span-full text-center font-semibold pt-2 pb-1 ${entranceClass}`}
-                style={{
-                  fontSize: `${Math.max(13, Math.round(15 * scale))}px`,
-                  color: tokens.text,
-                  fontFamily: nameFontFamily,
-                  animationDelay: entranceClass ? `${Math.min(idx, 6) * 40}ms` : undefined,
-                }}
-              >
-                {block.title}
-              </div>
-            );
+            return renderStyledHeader(block, idx, false);
           }
 
           // 2. Divider

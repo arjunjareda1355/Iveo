@@ -12,6 +12,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+app.set('trust proxy', true);
 const port = parseInt(process.env.PORT || '3000', 10);
 const distPath = path.resolve(__dirname, 'dist');
 const hasBuiltDist = fs.existsSync(path.resolve(distPath, 'index.html'));
@@ -108,8 +109,10 @@ function adaptWebHandler(
 ) {
   return async (req: ExpressReq, res: ExpressRes) => {
     try {
-      const protocol = req.protocol || 'http';
+      const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim().toLowerCase();
       const host = req.get('host') || `localhost:${port}`;
+      const isLocalHost = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
+      const protocol = isLocalHost ? rawProto : 'https';
       const url = `${protocol}://${host}${req.originalUrl}`;
 
       const headers = new Headers();
@@ -182,8 +185,10 @@ async function startServer() {
   app.get('/api/og', async (req, res) => {
     try {
       const ogModule = await import('./api/og.ts');
-      const protocol = req.protocol || 'http';
+      const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim().toLowerCase();
       const host = req.get('host') || `localhost:${port}`;
+      const isLocalHost = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
+      const protocol = isLocalHost ? rawProto : 'https';
       const webReq = new Request(`${protocol}://${host}${req.originalUrl}`, { method: 'GET' });
       const webRes = await ogModule.GET(webReq);
       res.status(webRes.status);
@@ -346,8 +351,11 @@ async function startServer() {
   app.get('/api/integrations/buymeacoffee', dbHandlers.handleBuyMeACoffee);
   app.get('/api/integrations/youtube', dbHandlers.handleYouTubeShowcase);
   app.get('/api/integrations/embed', dbHandlers.handleSocialEmbedLookup);
+  app.get('/api/integrations/epidemic/search', dbHandlers.handleEpidemicSearch);
+  app.get('/api/integrations/epidemic/stream', dbHandlers.handleEpidemicStream);
   app.get('/api/integrations/pinterest/me', dbHandlers.handlePinterestTokenProfile);
   app.get('/api/oauth/status', dbHandlers.handleOAuthStatus);
+  app.get('/api/oauth/poll', dbHandlers.handlePollOAuthResult);
   app.get('/api/oauth/result', dbHandlers.handleConsumeOAuthResult);
   app.get('/api/oauth/youtube/url', dbHandlers.handleYouTubeOAuthUrl);
   app.get(['/api/oauth/youtube/callback', '/api/oauth/youtube/callback/'], dbHandlers.handleYouTubeOAuthCallback);
@@ -507,12 +515,16 @@ async function startServer() {
   } = await import('./api/_lib/seoService.ts');
 
   const resolveRequestOrigin = (req: ExpressReq) => {
-    const host = req.get('host') || 'iveo.site';
-    const protocol = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'https';
-    if (host.includes('localhost') || host.startsWith('127.')) {
-      return `${protocol}://${host}`;
+    const host = String(req.get('x-forwarded-host') || req.get('host') || 'iveo.site').split(',')[0].trim();
+    const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim().toLowerCase();
+    const isLocalHost = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
+    if (isLocalHost) {
+      return `${rawProto === 'https' ? 'https' : 'http'}://${host}`;
     }
-    return getCanonicalSiteOrigin();
+    if (/^(www\.)?iveo\.site$/i.test(host) || host.endsWith('.iveo.site')) {
+      return getCanonicalSiteOrigin();
+    }
+    return `https://${host}`;
   };
 
   app.get('/robots.txt', (req, res) => {

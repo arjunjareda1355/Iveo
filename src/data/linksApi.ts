@@ -18,6 +18,7 @@ import {
   LocationConfig,
   DownloadConfig,
   BlueskyConfig,
+  HeaderStyleConfig,
 } from './types';
 import { storagePublicUrl } from './storageApi';
 import { apiFetch } from '../lib/apiFetch';
@@ -49,6 +50,7 @@ export interface CreateBlockInput {
   location?: LocationConfig | null;
   download?: DownloadConfig | null;
   bluesky?: BlueskyConfig | null;
+  headerStyle?: HeaderStyleConfig | null;
   animation?: LinkAnimation | null;
   badge?: string | null;
   startAt?: string | null;
@@ -79,6 +81,7 @@ export interface UpdateBlockInput {
   location?: LocationConfig | null;
   download?: DownloadConfig | null;
   bluesky?: BlueskyConfig | null;
+  headerStyle?: HeaderStyleConfig | null;
   animation?: LinkAnimation | null;
   badge?: string | null;
   startAt?: string | null;
@@ -445,6 +448,7 @@ export async function createBlockWithSync(
     location: input.location || null,
     download: input.download || null,
     bluesky: input.bluesky || null,
+    headerStyle: input.headerStyle || null,
     animation: input.animation || null,
     badge: input.badge || null,
     startAt: input.startAt || null,

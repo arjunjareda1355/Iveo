@@ -14,6 +14,7 @@ export type ProviderId =
   | 'twitch'
   | 'snapchat'
   | 'bluesky'
+  | 'epidemic'
   | 'coffee'
   | 'generic';
 

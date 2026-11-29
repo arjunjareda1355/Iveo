@@ -127,6 +127,8 @@ function detectHandleForProvider(
       return makeResult('snapchat', 'profile', `https://www.snapchat.com/add/${handle}`, handle);
     case 'coffee':
       return makeResult('coffee', 'profile', `https://www.buymeacoffee.com/${handle}`, handle);
+    case 'epidemic':
+      return makeResult('epidemic', 'profile', `https://www.epidemicsound.com/artists/${handle}/`, handle);
     case 'discord':
       if (/^\d{15,22}$/.test(handle)) {
         return makeResult('discord', 'user', `https://discord.com/users/${handle}`, handle);
@@ -545,6 +547,84 @@ export function detectProviderUrl(
       return makeResult('coffee', 'profile', `https://www.buymeacoffee.com/${slug}`, slug);
     }
     return null;
+  }
+
+  // 18. Epidemic Sound (tracks & artist/creator profiles)
+  if (
+    host === 'epidemicsound.com' ||
+    rawHost === 'player.epidemicsound.com' ||
+    rawHost === 'share.epidemicsound.com'
+  ) {
+    if (
+      (parts[0] === 'track' || parts[0] === 'tracks') &&
+      parts[1]
+    ) {
+      const id = parts[1].replace(/[^\w-]/g, '');
+      if (id) {
+        return makeResult('epidemic', 'track', `https://www.epidemicsound.com/track/${id}/`, id, {
+          defaultDisplayAs: 'player',
+        });
+      }
+    }
+    if (parts[0] === 'music' && parts[1] === 'tracks' && parts[2]) {
+      const id = parts[2].replace(/[^\w-]/g, '');
+      if (id) {
+        return makeResult('epidemic', 'track', `https://www.epidemicsound.com/track/${id}/`, id, {
+          defaultDisplayAs: 'player',
+        });
+      }
+    }
+    if (parts[0] === 'player' && parts[1] === 'track' && parts[2]) {
+      const id = parts[2].replace(/[^\w-]/g, '');
+      if (id) {
+        return makeResult('epidemic', 'track', `https://www.epidemicsound.com/track/${id}/`, id, {
+          defaultDisplayAs: 'player',
+        });
+      }
+    }
+    if (
+      (parts[0] === 'artists' || parts[0] === 'artist' || parts[0] === 'creator') &&
+      parts[1]
+    ) {
+      const slug = parts[1].replace(/^@+/, '').replace(/[^\w.-]/g, '');
+      if (slug) {
+        return makeResult(
+          'epidemic',
+          'profile',
+          `https://www.epidemicsound.com/artists/${slug}/`,
+          slug,
+          { defaultDisplayAs: 'card' }
+        );
+      }
+    }
+    if (parts[0] === 'music' && parts[1] === 'artists' && parts[2]) {
+      const slug = parts[2].replace(/^@+/, '').replace(/[^\w.-]/g, '');
+      if (slug) {
+        return makeResult(
+          'epidemic',
+          'profile',
+          `https://www.epidemicsound.com/artists/${slug}/`,
+          slug,
+          { defaultDisplayAs: 'card' }
+        );
+      }
+    }
+    if (parts[0]?.startsWith('@') && parts[0].length > 1) {
+      const slug = parts[0].slice(1).replace(/[^\w.-]/g, '');
+      if (slug) {
+        return makeResult(
+          'epidemic',
+          'profile',
+          `https://www.epidemicsound.com/artists/${slug}/`,
+          slug,
+          { defaultDisplayAs: 'card' }
+        );
+      }
+    }
+    const fallbackSlug = parts.join('/') || 'epidemic';
+    return makeResult('epidemic', 'track', url.toString().split('#')[0], fallbackSlug, {
+      defaultDisplayAs: 'player',
+    });
   }
 
   // Fallback: any valid web URL becomes Generic link

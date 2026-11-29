@@ -157,9 +157,7 @@ const DashboardContent: React.FC = () => {
     }
   }, [isProfiles, isAppearance, isContacts, isAnalytics, isSettings]);
 
-  const activeAppearance = isAppearance
-    ? appearanceCtx.draft
-    : session.appearance || appearanceCtx.draft;
+  const activeAppearance = appearanceCtx.draft;
   const activeResolved = appearanceCtx.resolved;
   const mirrored = useMemo(
     () => appearanceToLegacyMirror(activeAppearance, session.layoutSettings),
@@ -167,25 +165,24 @@ const DashboardContent: React.FC = () => {
   );
 
   const baseVibe = useMemo(() => {
-    const v1Match = VIBES.find(
-      (v) => v.id === session.vibeId || resolveAnyVibeToV2Id(v.id) === activeAppearance.vibeId
+    const exactMatch = VIBES.find(
+      (v) => v.id === activeAppearance.vibeId || resolveAnyVibeToV2Id(v.id) === activeAppearance.vibeId
     );
-    return v1Match || VIBES[0];
+    if (exactMatch) return exactMatch;
+    const sessionMatch = VIBES.find((v) => v.id === session.vibeId);
+    return sessionMatch || VIBES[0];
   }, [session.vibeId, activeAppearance.vibeId]);
 
   const activeVibe = useMemo(
-    () =>
-      isAppearance
-        ? {
-            ...baseVibe,
-            tokens: {
-              ...baseVibe.tokens,
-              bg: activeResolved.bgProfile.meanHex,
-              text: activeResolved.pageText,
-            },
-          }
-        : baseVibe,
-    [isAppearance, baseVibe, activeResolved.bgProfile.meanHex, activeResolved.pageText]
+    () => ({
+      ...baseVibe,
+      tokens: {
+        ...baseVibe.tokens,
+        bg: activeResolved.bgProfile.meanHex,
+        text: activeResolved.pageText,
+      },
+    }),
+    [baseVibe, activeResolved.bgProfile.meanHex, activeResolved.pageText]
   );
 
   const profileData: PhoneProfile = {
@@ -198,26 +195,20 @@ const DashboardContent: React.FC = () => {
     socials: session.socials,
     socialsPosition: session.socialsPosition,
     whatsappNumber: session.whatsappNumber,
-    background: isAppearance ? mirrored.background : session.background,
-    fontSettings: isAppearance ? mirrored.fontSettings : session.fontSettings,
-    buttonColors: isAppearance ? mirrored.buttonColors : session.buttonColors,
-    layoutSettings: isAppearance ? mirrored.layoutSettings : session.layoutSettings,
+    background: mirrored.background,
+    fontSettings: mirrored.fontSettings,
+    buttonColors: mirrored.buttonColors,
+    layoutSettings: mirrored.layoutSettings,
     appearance: activeAppearance,
   };
 
-  const buttonRadiusOverride = isAppearance
-    ? activeResolved.buttons.derivedRadius
-    : session.buttonShape
-      ? BUTTON_RADIUS_MAP[session.buttonShape]
-      : undefined;
+  const buttonRadiusOverride = activeResolved.buttons.derivedRadius;
 
   const visiblePreviewBlocks = blocks.filter((b) =>
     isBlockVisibleNow(b, session.plan, now)
   );
 
-  const hideFooterMark = isAppearance
-    ? appearanceCtx.hideFooterMark
-    : Boolean(session.isPro && (session.hideIveoFooter || session.hideIvioFooter));
+  const hideFooterMark = appearanceCtx.hideFooterMark;
 
   const prefetchTab = useCallback((path: string) => {
     if (path.includes('/profiles')) loadProfilesTab().catch(() => {});

@@ -1,5 +1,29 @@
+export function normalizeHttpsOrigin(origin: string): string {
+  const clean = (origin || '').trim().replace(/\/+$/, '');
+  if (!clean) return 'https://iveo.site';
+  try {
+    const u = new URL(clean);
+    const host = u.hostname.toLowerCase();
+    const isLocal = host === 'localhost' || host.startsWith('127.') || host === '0.0.0.0';
+    return `${isLocal ? u.protocol : 'https:'}//${u.host}`;
+  } catch {
+    return 'https://iveo.site';
+  }
+}
+
 export function pageAddress(origin: string, username: string): string {
+  const cleanOrigin = normalizeHttpsOrigin(origin);
   const cleanUser = encodeURIComponent(username.replace(/^@+/, '').toLowerCase().trim());
+  const host = (() => {
+    try {
+      return new URL(cleanOrigin).hostname.toLowerCase();
+    } catch {
+      return 'iveo.site';
+    }
+  })();
+  if (host === 'localhost' || host.startsWith('127.')) {
+    return `${cleanOrigin}/@${cleanUser}`;
+  }
   return `https://iveo.site/@${cleanUser}`;
 }
 
@@ -8,7 +32,7 @@ export function ogImageAddress(
   username?: string,
   v?: string
 ): string {
-  const cleanOrigin = origin.replace(/\/+$/, '');
+  const cleanOrigin = normalizeHttpsOrigin(origin);
   if (!username) {
     return `${cleanOrigin}/api/og`;
   }

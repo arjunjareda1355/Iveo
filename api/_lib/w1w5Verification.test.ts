@@ -102,11 +102,17 @@ describe('W1-W5 Verification: Sync, Section Headers, Social Looks, Encrypted GSC
   const prevEncKey = process.env.INTEGRATIONS_ENCRYPTION_KEY;
   const prevClerkSecret = process.env.CLERK_SECRET_KEY;
   const prevGscJson = process.env.GSC_SERVICE_ACCOUNT_JSON;
+  const prevGscB64 = process.env.GSC_SERVICE_ACCOUNT_B64;
+  const prevGscBase64 = process.env.GSC_SERVICE_ACCOUNT_BASE64;
+  const prevGscSiteUrl = process.env.GSC_SITE_URL;
   const prevIndexNowKey = process.env.INDEXNOW_KEY;
 
   beforeEach(async () => {
     delete process.env.CLERK_SECRET_KEY;
     delete process.env.GSC_SERVICE_ACCOUNT_JSON;
+    delete process.env.GSC_SERVICE_ACCOUNT_B64;
+    delete process.env.GSC_SERVICE_ACCOUNT_BASE64;
+    delete process.env.GSC_SITE_URL;
     delete process.env.INDEXNOW_KEY;
     process.env.INTEGRATIONS_ENCRYPTION_KEY = crypto.randomBytes(32).toString('base64');
     clearGscCachesForTest();
@@ -140,6 +146,12 @@ describe('W1-W5 Verification: Sync, Section Headers, Social Looks, Encrypted GSC
     else process.env.CLERK_SECRET_KEY = prevClerkSecret;
     if (prevGscJson === undefined) delete process.env.GSC_SERVICE_ACCOUNT_JSON;
     else process.env.GSC_SERVICE_ACCOUNT_JSON = prevGscJson;
+    if (prevGscB64 === undefined) delete process.env.GSC_SERVICE_ACCOUNT_B64;
+    else process.env.GSC_SERVICE_ACCOUNT_B64 = prevGscB64;
+    if (prevGscBase64 === undefined) delete process.env.GSC_SERVICE_ACCOUNT_BASE64;
+    else process.env.GSC_SERVICE_ACCOUNT_BASE64 = prevGscBase64;
+    if (prevGscSiteUrl === undefined) delete process.env.GSC_SITE_URL;
+    else process.env.GSC_SITE_URL = prevGscSiteUrl;
     if (prevIndexNowKey === undefined) delete process.env.INDEXNOW_KEY;
     else process.env.INDEXNOW_KEY = prevIndexNowKey;
     fs.rmSync(TEMP_DIR, { recursive: true, force: true });

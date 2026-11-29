@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, MoreHorizontal } from 'lucide-react';
 import { Block, EmbedProvider } from '../../data/types';
 import { useBlocks } from '../../data/BlocksContext';
 import { useIvioSession } from '../../auth/useIvioSession';
 import { getProviderDefinition } from '../../lib/providers';
+import { useOAuthConnect, type OAuthConnectPayload } from '../../lib/useOAuthConnect';
 import { ProviderGlyph } from '../page/EmbedBlock';
 import { Button } from '../ui/Button';
 import { BottomSheet } from '../ui/BottomSheet';
@@ -135,7 +136,7 @@ export const ConnectedPlatformsSection: React.FC<{
   const { blocks, isLoading, updateBlock } = useBlocks();
   const { showToast } = useToast();
 
-  const [reconnectingProvider, setReconnectingProvider] = useState<EmbedProvider | null>(null);
+  const [syncingProvider, setSyncingProvider] = useState<EmbedProvider | null>(null);
   const [confirmDisconnect, setConfirmDisconnect] = useState<ConnectedPlatformGroup | null>(null);
   const [isDisconnecting, setIsDisconnecting] = useState(false);
   const [pendingRedirectPayload, setPendingRedirectPayload] = useState<any>(null);
@@ -195,81 +196,17 @@ export const ConnectedPlatformsSection: React.FC<{
     }
   }, [showToast]);
 
-  // Apply fetched redirect OAuth payload once blocks are loaded
-  useEffect(() => {
-    if (!pendingRedirectPayload || isLoading) return;
-    const payload = pendingRedirectPayload;
-    setPendingRedirectPayload(null);
-    const targetProvider = (
-      payload.provider ||
-      (payload.type === 'IVEO_YOUTUBE_OAUTH_SUCCESS' ? 'youtube' : payload._fallbackProvider)
-    ) as EmbedProvider | undefined;
-
-    if (payload.type === 'IVEO_SOCIAL_OAUTH_SUCCESS' && targetProvider) {
-      const p = payload.profile || payload.embed || payload.connection?.embedMeta || {};
-      const targetGroup = groups.find((g) => g.provider === targetProvider);
-      if (targetGroup) {
-        Promise.all(
-          targetGroup.blocks.map((b) =>
-            updateBlock(b.id, {
-              embedMeta: {
-                provider: targetGroup.provider,
-                ...(b.embedMeta || {}),
-                title: p.displayName || p.title || b.embedMeta?.title,
-                handle: p.handle || p.subtitle || b.embedMeta?.handle,
-                avatarUrl: p.avatarUrl || b.embedMeta?.avatarUrl,
-                coverUrl: p.coverUrl || b.embedMeta?.coverUrl,
-                description: p.bio || p.description || b.embedMeta?.description,
-                statsLabel: p.statsLabel || b.embedMeta?.statsLabel,
-                connectedViaOAuth: true,
-                needsAttention: false,
-                failureCount: 0,
-                fetchedAt: new Date().toISOString(),
-              },
-            }).catch(() => {})
-          )
-        ).then(() => showToast('Platform reconnected'));
-      }
-    } else if (payload.type === 'IVEO_YOUTUBE_OAUTH_SUCCESS' && payload.channel) {
-      const ch = payload.channel;
-      const targetGroup = groups.find((g) => g.provider === 'youtube');
-      if (targetGroup) {
-        Promise.all(
-          targetGroup.blocks.map((b) =>
-            updateBlock(b.id, {
-              embedMeta: {
-                provider: 'youtube',
-                ...(b.embedMeta || {}),
-                title: ch.channelTitle || b.embedMeta?.title,
-                handle: ch.handle || b.embedMeta?.handle,
-                avatarUrl: ch.avatarUrl || b.embedMeta?.avatarUrl,
-                statsLabel: ch.subscriberCountText || b.embedMeta?.statsLabel,
-                connectedViaOAuth: true,
-                needsAttention: false,
-                failureCount: 0,
-                fetchedAt: new Date().toISOString(),
-              },
-            }).catch(() => {})
-          )
-        ).then(() => showToast('YouTube reconnected'));
-      }
-    } else if (
-      payload.type === 'IVEO_SOCIAL_OAUTH_ERROR' ||
-      payload.type === 'IVEO_YOUTUBE_OAUTH_ERROR'
-    ) {
-      showToast(payload.error || "Couldn't reconnect platform.");
-    }
-  }, [pendingRedirectPayload, isLoading, groups, updateBlock, showToast]);
-
-  // Listen for OAuth popup completion when reconnecting from /account#connections
-  useEffect(() => {
-    if (!reconnectingProvider) return;
-
-    const handlePayload = async (payload: any) => {
+  const applyReconnectPayload = useCallback(
+    async (payload: OAuthConnectPayload, fallbackProvider?: string) => {
       if (!payload || typeof payload !== 'object') return;
-      if (payload.type === 'IVEO_SOCIAL_OAUTH_SUCCESS') {
+      const targetProvider = (
+        payload.provider ||
+        (payload.type === 'IVEO_YOUTUBE_OAUTH_SUCCESS' ? 'youtube' : fallbackProvider)
+      ) as EmbedProvider | undefined;
+
+      if (payload.type === 'IVEO_SOCIAL_OAUTH_SUCCESS' && targetProvider) {
         const p = payload.profile || payload.embed || payload.connection?.embedMeta || {};
-        const targetGroup = groups.find((g) => g.provider === reconnectingProvider);
+        const targetGroup = groups.find((g) => g.provider === targetProvider);
         if (targetGroup) {
           for (const b of targetGroup.blocks) {
             await updateBlock(b.id, {
@@ -290,7 +227,6 @@ export const ConnectedPlatformsSection: React.FC<{
             }).catch(() => {});
           }
         }
-        setReconnectingProvider(null);
         showToast('Platform reconnected');
       } else if (payload.type === 'IVEO_YOUTUBE_OAUTH_SUCCESS' && payload.channel) {
         const ch = payload.channel;
@@ -313,53 +249,35 @@ export const ConnectedPlatformsSection: React.FC<{
             }).catch(() => {});
           }
         }
-        setReconnectingProvider(null);
         showToast('YouTube reconnected');
       } else if (
         payload.type === 'IVEO_SOCIAL_OAUTH_ERROR' ||
         payload.type === 'IVEO_YOUTUBE_OAUTH_ERROR'
       ) {
-        setReconnectingProvider(null);
         showToast(payload.error || "Couldn't reconnect platform.");
       }
-    };
+    },
+    [groups, updateBlock, showToast]
+  );
 
-    const onMessage = (e: MessageEvent) => handlePayload(e.data);
-    const onStorage = (e: StorageEvent) => {
-      if (
-        (e.key === 'iveo_social_oauth_result' || e.key === 'iveo_yt_oauth_result') &&
-        e.newValue
-      ) {
-        try {
-          void handlePayload(JSON.parse(e.newValue));
-          localStorage.removeItem(e.key);
-        } catch {
-          // ignore
-        }
-      }
-    };
-    let bcSocial: BroadcastChannel | null = null;
-    let bcYt: BroadcastChannel | null = null;
-    try {
-      if (typeof BroadcastChannel !== 'undefined') {
-        bcSocial = new BroadcastChannel('iveo_social_oauth');
-        bcSocial.onmessage = (e) => handlePayload(e.data);
-        bcYt = new BroadcastChannel('iveo_yt_oauth');
-        bcYt.onmessage = (e) => handlePayload(e.data);
-      }
-    } catch {
-      // ignore
-    }
+  const oauthConnect = useOAuthConnect({
+    username: session.username,
+    userId: session.userId,
+    onSuccess: async (payload, provider) => {
+      await applyReconnectPayload(payload, provider);
+    },
+    onError: (msg) => {
+      showToast(msg || "Couldn't reconnect platform.");
+    },
+  });
 
-    window.addEventListener('message', onMessage);
-    window.addEventListener('storage', onStorage);
-    return () => {
-      window.removeEventListener('message', onMessage);
-      window.removeEventListener('storage', onStorage);
-      bcSocial?.close();
-      bcYt?.close();
-    };
-  }, [reconnectingProvider, groups, updateBlock, showToast]);
+  // Apply fetched redirect OAuth payload once blocks are loaded
+  useEffect(() => {
+    if (!pendingRedirectPayload || isLoading) return;
+    const payload = pendingRedirectPayload;
+    setPendingRedirectPayload(null);
+    void applyReconnectPayload(payload, payload._fallbackProvider);
+  }, [pendingRedirectPayload, isLoading, applyReconnectPayload]);
 
   const syncProviderPublicMetadata = async (provider: EmbedProvider): Promise<boolean> => {
     const targetGroup = groups.find((g) => g.provider === provider);
@@ -390,45 +308,7 @@ export const ConnectedPlatformsSection: React.FC<{
 
   const handleReconnect = async (provider: EmbedProvider) => {
     if (offline) return;
-    setReconnectingProvider(provider);
-
-    // Open popup synchronously inside click handler so popup blocker does not block after async fetch
-    const w = 520;
-    const h = 660;
-    const left = Math.round(window.screenX + (window.outerWidth - w) / 2);
-    const top = Math.round(window.screenY + (window.outerHeight - h) / 2);
-    let popup: Window | null = null;
-    let pollId: number | null = null;
-    const stopPoll = () => {
-      if (pollId !== null) {
-        window.clearInterval(pollId);
-        pollId = null;
-      }
-    };
-    try {
-      popup = window.open(
-        'about:blank',
-        `iveo_reconnect_${provider}`,
-        `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`
-      );
-      if (popup && !popup.closed) {
-        pollId = window.setInterval(() => {
-          if (!popup || popup.closed) {
-            stopPoll();
-            setReconnectingProvider((cur) => (cur === provider ? null : cur));
-          }
-        }, 400);
-      }
-    } catch {
-      popup = null;
-    }
-
-    const closePending = () => {
-      stopPoll();
-      try {
-        if (popup && !popup.closed) popup.close();
-      } catch {}
-    };
+    setSyncingProvider(provider);
 
     try {
       const statusRes = await fetch('/api/oauth/status').catch(() => null);
@@ -436,62 +316,24 @@ export const ConnectedPlatformsSection: React.FC<{
       const isOAuthReady = Boolean(statusJson?.providers?.[provider]);
 
       if (!isOAuthReady) {
-        closePending();
         const synced = await syncProviderPublicMetadata(provider);
-        setReconnectingProvider(null);
-        showToast(synced ? `${getProviderDefinition(provider).name} profile synced` : 'Updated profile details from your link.');
+        setSyncingProvider(null);
+        showToast(
+          synced
+            ? `${getProviderDefinition(provider).name} profile synced`
+            : 'Updated profile details from your link.'
+        );
         return;
       }
 
-      const commonQs = new URLSearchParams({
-        origin: window.location.origin,
-        returnTo: `${window.location.pathname}${window.location.hash}`,
-      });
-      if (session.username) commonQs.set('username', session.username);
-      if (session.userId) commonQs.set('userId', session.userId);
-
-      const baseEndpoint =
-        provider === 'youtube'
-          ? `/api/oauth/youtube/url`
-          : `/api/oauth/${provider}/url`;
-      const res = await fetch(`${baseEndpoint}?${commonQs.toString()}`);
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.ok || !data?.url) {
-        closePending();
-        if (data?.error === 'oauth_not_configured' || res.status === 503) {
-          const synced = await syncProviderPublicMetadata(provider);
-          showToast(synced ? `${getProviderDefinition(provider).name} profile synced` : 'Profile synced from public link.');
-        } else {
-          showToast(data?.message || 'Connection is unavailable right now.');
-        }
-        setReconnectingProvider(null);
-        return;
-      }
-
-      if (popup && !popup.closed) {
-        popup.location.href = data.url;
-        return;
-      }
-
-      if (window.self === window.top) {
-        const redirectQs = new URLSearchParams(commonQs);
-        redirectQs.set('mode', 'redirect');
-        const redirectRes = await fetch(`${baseEndpoint}?${redirectQs.toString()}`).catch(() => null);
-        const redirectData = await redirectRes?.json().catch(() => null);
-        if (redirectRes?.ok && redirectData?.ok && redirectData?.url) {
-          try {
-            sessionStorage.setItem('iveo_pending_oauth_reconnect', provider);
-          } catch {}
-          window.location.assign(redirectData.url);
-          return;
-        }
-      }
-      showToast('Allow popups to reconnect this platform.');
-      setReconnectingProvider(null);
+      setSyncingProvider(null);
+      try {
+        sessionStorage.setItem('iveo_pending_oauth_reconnect', provider);
+      } catch {}
+      await oauthConnect.startConnect(provider);
     } catch {
-      closePending();
+      setSyncingProvider(null);
       showToast("Couldn't start reconnection.");
-      setReconnectingProvider(null);
     }
   };
 
@@ -536,60 +378,88 @@ export const ConnectedPlatformsSection: React.FC<{
         {groups.map((group) => {
           const blockCountLabel =
             group.blocks.length === 1 ? 'Used by 1 block' : `Used by ${group.blocks.length} blocks`;
-          const busy = reconnectingProvider === group.provider;
+          const busy =
+            syncingProvider === group.provider || oauthConnect.connectingProvider === group.provider;
+          const showFallbackAuthLink =
+            oauthConnect.connectingProvider === group.provider && Boolean(oauthConnect.pendingAuthUrl);
 
           return (
-            <li key={group.provider} className="p-4 sm:px-5 flex items-center justify-between gap-3 min-w-0">
-              <div className="flex items-center gap-3 min-w-0">
-                <span
-                  className="w-10 h-10 rounded-[10px] border border-border bg-surface-2 flex items-center justify-center shrink-0"
-                  style={{ color: group.brandColor }}
-                >
-                  <ProviderGlyph provider={group.provider} size={18} />
-                </span>
+            <li key={group.provider} className="p-4 sm:px-5 flex flex-col gap-2 min-w-0">
+              <div className="flex items-center justify-between gap-3 min-w-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span
+                    className="w-10 h-10 rounded-[10px] border border-border bg-surface-2 flex items-center justify-center shrink-0"
+                    style={{ color: group.brandColor }}
+                  >
+                    <ProviderGlyph provider={group.provider} size={18} />
+                  </span>
 
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[14px] font-medium text-ink truncate">
-                      {group.providerName} · {group.accountName}
-                    </span>
-                    {group.needsAttention ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-[#92400E] border border-amber-200">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#92400E]" />
-                        Needs reconnecting
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[14px] font-medium text-ink truncate">
+                        {group.providerName} · {group.accountName}
                       </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-[#166534] border border-emerald-200">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#166534]" />
-                        Connected
-                      </span>
-                    )}
+                      {group.needsAttention ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-[#92400E] border border-amber-200">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#92400E]" />
+                          Needs reconnecting
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-[#166534] border border-emerald-200">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#166534]" />
+                          Connected
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[12px] text-muted mt-0.5">{blockCountLabel}</p>
                   </div>
-                  <p className="text-[12px] text-muted mt-0.5">{blockCountLabel}</p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {busy && <Loader2 size={15} className="animate-spin text-muted" />}
+                  {oauthConnect.connectingProvider === group.provider && (
+                    <button
+                      type="button"
+                      onClick={() => oauthConnect.cancel()}
+                      className="text-[12px] font-medium text-muted hover:text-ink px-2 py-1 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                  {group.needsAttention && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={offline || busy}
+                      onClick={() => handleReconnect(group.provider)}
+                      className="hidden sm:inline-flex"
+                    >
+                      Reconnect
+                    </Button>
+                  )}
+                  <PlatformRowMenu
+                    providerName={group.providerName}
+                    disabled={offline || busy}
+                    onReconnect={() => handleReconnect(group.provider)}
+                    onDisconnect={() => setConfirmDisconnect(group)}
+                  />
                 </div>
               </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                {busy && <Loader2 size={15} className="animate-spin text-muted" />}
-                {group.needsAttention && (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    disabled={offline || busy}
-                    onClick={() => handleReconnect(group.provider)}
-                    className="hidden sm:inline-flex"
+              {showFallbackAuthLink && oauthConnect.pendingAuthUrl && (
+                <div className="pl-[52px]">
+                  <a
+                    href={oauthConnect.pendingAuthUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[12px] font-semibold text-ink underline underline-offset-2"
                   >
-                    Reconnect
-                  </Button>
-                )}
-                <PlatformRowMenu
-                  providerName={group.providerName}
-                  disabled={offline || busy}
-                  onReconnect={() => handleReconnect(group.provider)}
-                  onDisconnect={() => setConfirmDisconnect(group)}
-                />
-              </div>
+                    {oauthConnect.popupBlocked
+                      ? `Popup blocked — open ${group.providerName} sign-in`
+                      : `Open ${group.providerName} sign-in in new tab`}
+                  </a>
+                </div>
+              )}
             </li>
           );
         })}

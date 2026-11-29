@@ -101,11 +101,28 @@ function readJsonFile(filePath: string, fallback: any = {}) {
 }
 
 describe('Account Lifecycle (3-Day Grace, Re-Login, Permanent Purge), Orphan Pruning & GSC Config', () => {
+  const prevGscJson = process.env.GSC_SERVICE_ACCOUNT_JSON;
+  const prevGscB64 = process.env.GSC_SERVICE_ACCOUNT_B64;
+  const prevGscBase64 = process.env.GSC_SERVICE_ACCOUNT_BASE64;
+  const prevGscSiteUrl = process.env.GSC_SITE_URL;
+
   after(() => {
+    if (prevGscJson === undefined) delete process.env.GSC_SERVICE_ACCOUNT_JSON;
+    else process.env.GSC_SERVICE_ACCOUNT_JSON = prevGscJson;
+    if (prevGscB64 === undefined) delete process.env.GSC_SERVICE_ACCOUNT_B64;
+    else process.env.GSC_SERVICE_ACCOUNT_B64 = prevGscB64;
+    if (prevGscBase64 === undefined) delete process.env.GSC_SERVICE_ACCOUNT_BASE64;
+    else process.env.GSC_SERVICE_ACCOUNT_BASE64 = prevGscBase64;
+    if (prevGscSiteUrl === undefined) delete process.env.GSC_SITE_URL;
+    else process.env.GSC_SITE_URL = prevGscSiteUrl;
     fs.rmSync(TEMP_DIR, { recursive: true, force: true });
   });
 
   beforeEach(async () => {
+    delete process.env.GSC_SERVICE_ACCOUNT_JSON;
+    delete process.env.GSC_SERVICE_ACCOUNT_B64;
+    delete process.env.GSC_SERVICE_ACCOUNT_BASE64;
+    delete process.env.GSC_SITE_URL;
     process.env.INTEGRATIONS_ENCRYPTION_KEY =
       process.env.INTEGRATIONS_ENCRYPTION_KEY || crypto.randomBytes(32).toString('base64');
     resetAppearanceRateLimitForTests();

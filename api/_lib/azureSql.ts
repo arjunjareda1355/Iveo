@@ -1681,6 +1681,7 @@ export async function dbSaveBlocks(
           location: b.location || null,
           download: b.download || null,
           bluesky: b.bluesky || null,
+          headerStyle: b.headerStyle || null,
         };
         insReq.input('signupJson', sql.NVarChar(sql.MAX), JSON.stringify(extraPayload));
         insReq.input('isProtected', sql.Bit, b.isProtected ? 1 : 0);
@@ -1854,6 +1855,7 @@ export async function dbGetBlocks(username: string): Promise<any[]> {
         let location = null;
         let download = null;
         let bluesky = null;
+        let headerStyle = null;
 
         try {
           if (r.signup_config_json) {
@@ -1873,7 +1875,8 @@ export async function dbGetBlocks(username: string): Promise<any[]> {
                 'promo' in parsed ||
                 'location' in parsed ||
                 'download' in parsed ||
-                'bluesky' in parsed
+                'bluesky' in parsed ||
+                'headerStyle' in parsed
               ) {
                 embedMeta = parsed.embedMeta || null;
                 signup = parsed.signup || null;
@@ -1891,6 +1894,7 @@ export async function dbGetBlocks(username: string): Promise<any[]> {
                 location = parsed.location || null;
                 download = parsed.download || null;
                 bluesky = parsed.bluesky || null;
+                headerStyle = parsed.headerStyle || null;
               } else {
                 signup = parsed;
               }
@@ -1925,6 +1929,7 @@ export async function dbGetBlocks(username: string): Promise<any[]> {
           location,
           download,
           bluesky,
+          headerStyle,
           isProtected: Boolean(r.is_protected),
           startAt: r.start_at,
           endAt: r.end_at,

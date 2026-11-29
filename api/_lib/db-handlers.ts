@@ -124,12 +124,17 @@ import {
   isPinterestOAuthEnabled,
   isValidSocialOAuthProvider,
   extractProviderFromOAuthState,
+  resolveEpidemicSoundStream,
+  searchEpidemicSoundTracks,
   validateExternalFetchUrl,
 } from './socialIntegrations.ts';
 import {
+  consumeOAuthPollResult,
   consumeOAuthRedirectResult,
   consumeOAuthState,
+  sanitizeOAuthPollId,
   sanitizeOAuthReturnTo,
+  storeOAuthPollResult,
   storeOAuthRedirectResult,
 } from './oauthStateStore.ts';
 import { redactSecrets } from './serverConfig.ts';
@@ -1604,11 +1609,25 @@ export async function handleBuyMeACoffee(req: ExpressReq, res: ExpressRes) {
   }
 }
 
+function normalizeOriginProtocol(rawOrigin: string): string {
+  try {
+    const parsed = new URL(rawOrigin);
+    const host = parsed.hostname.toLowerCase();
+    const isLocal = host === 'localhost' || host === '127.0.0.1' || host.endsWith('.localhost');
+    if (!isLocal) parsed.protocol = 'https:';
+    return parsed.origin;
+  } catch {
+    return getCanonicalSiteOrigin();
+  }
+}
+
 function getExpressRequestOrigin(req: ExpressReq): string {
-  const host = req.get?.('x-forwarded-host') || req.get?.('host') || req.headers?.host || 'iveo.site';
-  const protoHeader = (req.headers?.['x-forwarded-proto'] as string) || req.protocol || 'https';
-  const proto = String(protoHeader).split(',')[0].trim();
-  const effectiveProto = String(host).includes('localhost') || String(host).startsWith('127.') ? proto : 'https';
+  const rawHost = String(req.get?.('x-forwarded-host') || req.get?.('host') || req.headers?.host || 'iveo.site');
+  const host = rawHost.split(',')[0].trim();
+  const protoHeader = String(req.headers?.['x-forwarded-proto'] || req.protocol || 'https');
+  const proto = protoHeader.split(',')[0].trim().toLowerCase() === 'http' ? 'http' : 'https';
+  const isLocal = host.includes('localhost') || host.startsWith('127.');
+  const effectiveProto = isLocal ? proto : 'https';
   return `${effectiveProto}://${host}`;
 }
 
@@ -1643,15 +1662,19 @@ export async function handleYouTubeShowcase(req: ExpressReq, res: ExpressRes) {
 export async function handleYouTubeOAuthUrl(req: ExpressReq, res: ExpressRes) {
   res.setHeader('Cache-Control', 'no-store, max-age=0');
   const clientOrigin = typeof req.query.origin === 'string' ? req.query.origin.trim() : '';
-  const origin = /^https?:\/\//i.test(clientOrigin) ? clientOrigin : getExpressRequestOrigin(req);
+  const origin = /^https?:\/\//i.test(clientOrigin)
+    ? normalizeOriginProtocol(clientOrigin)
+    : getExpressRequestOrigin(req);
   const mode = req.query.mode === 'redirect' ? 'redirect' : 'popup';
   const returnTo =
     typeof req.query.returnTo === 'string' ? sanitizeOAuthReturnTo(req.query.returnTo) : null;
+  const pollId =
+    typeof req.query.pollId === 'string' ? sanitizeOAuthPollId(req.query.pollId) : null;
   const ownerKey = String(
     req.query.username || req.query.userId || req.headers['x-user-id'] || ''
   ).trim() || null;
 
-  const built = buildYouTubeOAuthUrl(origin, { mode, returnTo, ownerKey });
+  const built = buildYouTubeOAuthUrl(origin, { mode, returnTo, ownerKey, pollId });
   if (!built) {
     return res.status(503).json({
       ok: false,
@@ -1659,7 +1682,7 @@ export async function handleYouTubeOAuthUrl(req: ExpressReq, res: ExpressRes) {
       message: 'Google YouTube OAuth is not configured on the server.',
     });
   }
-  return res.status(200).json({ ok: true, url: built.url, redirectUri: built.redirectUri });
+  return res.status(200).json({ ok: true, url: built.url, redirectUri: built.redirectUri, pollId });
 }
 
 /**
@@ -1718,6 +1741,9 @@ export async function handleYouTubeOAuthCallback(req: ExpressReq, res: ExpressRe
   }
 
   const sendResult = (payload: Record<string, any>) => {
+    if (consumed.record.pollId) {
+      storeOAuthPollResult(consumed.record.pollId, payload);
+    }
     if (consumed.record.mode === 'redirect') {
       const targetPath = sanitizeOAuthReturnTo(consumed.record.returnTo) || '/dashboard';
       const sep = targetPath.includes('?') ? '&' : '?';
@@ -1910,20 +1936,25 @@ export async function handleSocialOAuthUrl(req: ExpressReq, res: ExpressRes) {
   }
   try {
     const clientOrigin = typeof req.query.origin === 'string' ? req.query.origin.trim() : '';
-    const origin = /^https?:\/\//i.test(clientOrigin) ? clientOrigin : getExpressRequestOrigin(req);
+    const origin = /^https?:\/\//i.test(clientOrigin)
+      ? normalizeOriginProtocol(clientOrigin)
+      : getExpressRequestOrigin(req);
     const mode = req.query.mode === 'redirect' ? 'redirect' : 'popup';
     const returnTo =
       typeof req.query.returnTo === 'string' ? sanitizeOAuthReturnTo(req.query.returnTo) : null;
+    const pollId =
+      typeof req.query.pollId === 'string' ? sanitizeOAuthPollId(req.query.pollId) : null;
     const ownerKey = String(
       req.query.username || req.query.userId || req.headers['x-user-id'] || ''
     ).trim() || null;
 
-    const built = buildSocialOAuthUrl(providerRaw, origin, { mode, returnTo, ownerKey });
+    const built = buildSocialOAuthUrl(providerRaw, origin, { mode, returnTo, ownerKey, pollId });
     return res.status(200).json({
       ok: true,
       provider: providerRaw,
       url: built.url,
       redirectUri: built.redirectUri,
+      pollId,
     });
   } catch (err: any) {
     return res.status(503).json({
@@ -1993,6 +2024,9 @@ export async function handleSocialOAuthCallback(req: ExpressReq, res: ExpressRes
   }
 
   const sendResult = (payload: Record<string, any>) => {
+    if (consumed.record.pollId) {
+      storeOAuthPollResult(consumed.record.pollId, payload);
+    }
     if (consumed.record.mode === 'redirect') {
       const targetPath = sanitizeOAuthReturnTo(consumed.record.returnTo) || '/dashboard';
       const sep = targetPath.includes('?') ? '&' : '?';
@@ -2072,6 +2106,111 @@ export async function handleConsumeOAuthResult(req: ExpressReq, res: ExpressRes)
     return res.status(404).json({ ok: false, error: 'oauth_result_not_found' });
   }
   return res.status(200).json({ ok: true, result });
+}
+
+/**
+ * GET /api/oauth/poll?pollId=...
+ * Long-lived server-side result polling so cross-origin/iframe popups never lose OAuth results.
+ */
+export async function handlePollOAuthResult(req: ExpressReq, res: ExpressRes) {
+  res.setHeader('Cache-Control', 'no-store, max-age=0');
+  const pollId = typeof req.query.pollId === 'string' ? sanitizeOAuthPollId(req.query.pollId) : null;
+  if (!pollId) {
+    return res.status(400).json({ ok: false, error: 'invalid_poll_id' });
+  }
+  const result = consumeOAuthPollResult(pollId);
+  if (!result) {
+    return res.status(200).json({ ok: true, pending: true });
+  }
+  return res.status(200).json({ ok: true, pending: false, result });
+}
+
+/**
+ * GET /api/integrations/epidemic/search?q=...
+ * Searches tracks via the server-configured Epidemic Sound API key (never exposed to browser).
+ */
+export async function handleEpidemicSearch(req: ExpressReq, res: ExpressRes) {
+  res.setHeader('Cache-Control', 'no-store, max-age=0');
+  const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  if (q.length < 2) {
+    return res.status(200).json({ ok: true, tracks: [] });
+  }
+  const rateKey = String(req.headers['x-user-id'] || req.ip || req.socket?.remoteAddress || 'anon').trim();
+  const rate = checkEmbedLookupRateLimit(`epi:${rateKey}`, 30);
+  if (!rate.allowed) {
+    if (rate.retryAfterSec) res.setHeader('Retry-After', String(rate.retryAfterSec));
+    return res.status(429).json({ ok: false, error: 'rate_limited', tracks: [] });
+  }
+  try {
+    const tracks = await searchEpidemicSoundTracks(q, 10);
+    return res.status(200).json({ ok: true, tracks });
+  } catch (err: any) {
+    return res.status(502).json({
+      ok: false,
+      error: 'epidemic_search_failed',
+      message: redactSecrets(err?.message || 'Could not search Epidemic Sound tracks.'),
+      tracks: [],
+    });
+  }
+}
+
+/**
+ * GET /api/integrations/epidemic/stream?trackId=...&url=...
+ * Resolves & safely streams Epidemic Sound track audio (with HTTP Range support) for inline playback.
+ */
+export async function handleEpidemicStream(req: ExpressReq, res: ExpressRes) {
+  const trackId = typeof req.query.trackId === 'string' ? req.query.trackId.trim() : '';
+  const url = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+  if (!trackId && !url) {
+    return res.status(400).json({ ok: false, error: 'missing_track' });
+  }
+  if (url && /^https?:\/\//i.test(url)) {
+    const ssrf = await validateExternalFetchUrl(url);
+    if (ssrf.ok === false) {
+      return res.status(400).json({ ok: false, error: 'forbidden_url' });
+    }
+  }
+  try {
+    const resolved = await resolveEpidemicSoundStream({ trackId, url });
+    if (!resolved?.url) {
+      return res.status(404).json({ ok: false, error: 'stream_unavailable' });
+    }
+    const ssrfStream = await validateExternalFetchUrl(resolved.url);
+    if (ssrfStream.ok === false) {
+      return res.status(403).json({ ok: false, error: 'forbidden_stream_url' });
+    }
+    const headers: Record<string, string> = {
+      'User-Agent': 'iveo-audio/1.0',
+    };
+    const range = typeof req.headers.range === 'string' ? req.headers.range : '';
+    if (range) headers.Range = range;
+
+    const upstream = await fetch(ssrfStream.url.toString(), {
+      headers,
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!upstream.ok && upstream.status !== 206) {
+      return res.status(502).json({ ok: false, error: 'upstream_audio_failed', status: upstream.status });
+    }
+    const ct = upstream.headers.get('content-type') || 'audio/mpeg';
+    const cl = upstream.headers.get('content-length');
+    const cr = upstream.headers.get('content-range');
+    const ar = upstream.headers.get('accept-ranges') || 'bytes';
+    res.setHeader('Content-Type', ct);
+    res.setHeader('Accept-Ranges', ar);
+    res.setHeader('Cache-Control', 'public, max-age=1800');
+    if (cl) res.setHeader('Content-Length', cl);
+    if (cr) res.setHeader('Content-Range', cr);
+
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    return res.status(upstream.status === 206 ? 206 : 200).send(buf);
+  } catch (err: any) {
+    return res.status(502).json({
+      ok: false,
+      error: 'stream_error',
+      message: redactSecrets(err?.message || 'Could not stream audio.'),
+    });
+  }
 }
 
 /**

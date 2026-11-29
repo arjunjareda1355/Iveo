@@ -817,5 +817,66 @@ export function parseEmbedUrl(input: string): ParsedEmbed | null {
     return null;
   }
 
+  // 16. Epidemic Sound tracks & artist profiles
+  if (
+    ['epidemicsound.com', 'www.epidemicsound.com', 'player.epidemicsound.com', 'share.epidemicsound.com'].includes(host)
+  ) {
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    if (
+      ((segments[0] === 'track' || segments[0] === 'tracks') && segments[1] && SAFE_SEGMENT_REGEX.test(segments[1])) ||
+      (segments[0] === 'music' && segments[1] === 'tracks' && segments[2] && SAFE_SEGMENT_REGEX.test(segments[2])) ||
+      (segments[0] === 'player' && segments[1] === 'track' && segments[2] && SAFE_SEGMENT_REGEX.test(segments[2]))
+    ) {
+      const id = segments[0] === 'music' || segments[0] === 'player' ? segments[2] : segments[1];
+      const canonicalUrl = `https://www.epidemicsound.com/track/${id}/`;
+      return {
+        provider: 'epidemic',
+        canonicalUrl,
+        embedSrc: canonicalUrl,
+        label: 'Epidemic Sound track',
+        height: 120,
+        aspect: null,
+        identifier: id,
+        subtype: 'track',
+      };
+    }
+    if (
+      ((segments[0] === 'artists' || segments[0] === 'artist' || segments[0] === 'creator') &&
+        segments[1] &&
+        SAFE_SEGMENT_REGEX.test(segments[1])) ||
+      (segments[0] === 'music' && segments[1] === 'artists' && segments[2] && SAFE_SEGMENT_REGEX.test(segments[2]))
+    ) {
+      const slug = (segments[0] === 'music' ? segments[2] : segments[1]).replace(/^@+/, '');
+      const canonicalUrl = `https://www.epidemicsound.com/artists/${slug}/`;
+      return {
+        provider: 'epidemic',
+        canonicalUrl,
+        embedSrc: canonicalUrl,
+        label: 'Epidemic Sound artist',
+        height: null,
+        aspect: null,
+        identifier: slug,
+        subtype: 'profile',
+      };
+    }
+    if (segments[0]?.startsWith('@') && segments[0].length > 1) {
+      const slug = segments[0].slice(1);
+      if (SAFE_SEGMENT_REGEX.test(slug)) {
+        const canonicalUrl = `https://www.epidemicsound.com/artists/${slug}/`;
+        return {
+          provider: 'epidemic',
+          canonicalUrl,
+          embedSrc: canonicalUrl,
+          label: 'Epidemic Sound artist',
+          height: null,
+          aspect: null,
+          identifier: slug,
+          subtype: 'profile',
+        };
+      }
+    }
+    return null;
+  }
+
   return null;
 }

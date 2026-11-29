@@ -99,6 +99,7 @@ export function isSocialEmbedProvider(
     provider === 'snapchat' ||
     provider === 'linktree' ||
     provider === 'bluesky' ||
+    provider === 'epidemic' ||
     provider === 'coffee'
   );
 }

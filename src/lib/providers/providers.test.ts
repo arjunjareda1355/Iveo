@@ -10,18 +10,19 @@ import {
 import { cleanUrlTracking, detectProviderUrl } from './detect.ts';
 
 describe('provider registry completeness (AK-1, PV-1..PV-12)', () => {
-  it('registers all 16 social/player providers plus generic link fallback', () => {
+  it('registers all 17 social/player providers plus generic link fallback', () => {
     const platforms = listPlatformProviders();
-    assert.equal(platforms.length, 16);
+    assert.equal(platforms.length, 17);
     assert.ok(PROVIDER_REGISTRY.bluesky, 'Bluesky proof-of-architecture provider is registered');
     assert.ok(PROVIDER_REGISTRY.twitch, 'Twitch provider is registered');
     assert.ok(PROVIDER_REGISTRY.snapchat, 'Snapchat provider is registered');
     assert.ok(PROVIDER_REGISTRY.coffee, 'Buy Me a Coffee provider is registered');
+    assert.ok(PROVIDER_REGISTRY.epidemic, 'Epidemic Sound provider is registered');
     assert.ok(PROVIDER_REGISTRY.generic, 'Generic web link fallback is registered');
     assert.equal(PROVIDER_REGISTRY.spotify.supportsOAuth, false);
     assert.equal(PROVIDER_REGISTRY.spotify.restrictions?.noArtworkBanner, true);
     assert.equal(PROVIDER_REGISTRY.spotify.restrictions?.unmodifiedArtwork, true);
-    assert.equal(PROVIDER_REGISTRY.pinterest.supportsOAuth, false);
+    assert.equal(PROVIDER_REGISTRY.pinterest.supportsOAuth, true);
     assert.equal(PROVIDER_REGISTRY.discord.supportsOAuth, true);
     assert.equal(PROVIDER_REGISTRY.snapchat.supportsOAuth, true);
     assert.equal(PROVIDER_REGISTRY.coffee.supportsOAuth, false);

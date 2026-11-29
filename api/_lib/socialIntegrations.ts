@@ -398,6 +398,7 @@ export interface BuildSocialOAuthOptions {
   mode?: 'popup' | 'redirect';
   returnTo?: string | null;
   ownerKey?: string | null;
+  pollId?: string | null;
 }
 
 export function buildSocialOAuthUrl(
@@ -421,6 +422,7 @@ export function buildSocialOAuthUrl(
     mode: options.mode || 'popup',
     returnTo: options.returnTo,
     ownerKey: options.ownerKey,
+    pollId: options.pollId || null,
   });
 
   if (provider === 'discord') {
@@ -1318,6 +1320,7 @@ export async function fetchOpenGraphMetadata(
   title: string | null;
   description: string | null;
   image: string | null;
+  audio?: string | null;
 } | null> {
   const started = Date.now();
   try {
@@ -1352,11 +1355,20 @@ export async function fetchOpenGraphMetadata(
         if (/^https?:\/\//i.test(resolvedImg)) image = resolvedImg;
       } catch {}
     }
+    const rawAudio = extractMetaTag(html, ['og:audio:secure_url', 'og:audio', 'twitter:player:stream']);
+    let audio: string | null = null;
+    if (rawAudio) {
+      try {
+        const resolvedAudio = new URL(rawAudio, valid.url).toString();
+        if (/^https?:\/\//i.test(resolvedAudio)) audio = resolvedAudio;
+      } catch {}
+    }
     return {
       finalUrl: valid.url.toString(),
       title,
       description,
       image,
+      audio,
     };
   } catch {
     recordProviderTelemetry('opengraph', 0, false, Date.now() - started);
@@ -2526,6 +2538,357 @@ export async function fetchSocialEmbedMetadata(
     };
     setCachedEmbed(parsed.canonicalUrl, parsed, meta, resolvedTitle);
     return { parsed, embedMeta: meta, suggestedTitle: resolvedTitle };
+  }
+
+  // 15. Epidemic Sound (tracks/songs + artist profiles via Epidemic API & OpenGraph fallback)
+  if (provider === 'epidemic') {
+    const isTrack = parsed.subtype === 'track';
+    const cleanId = (parsed.identifier || '').replace(/^@+/, '').trim();
+    let apiTrack: EpidemicSearchTrack | null = null;
+
+    if (isTrack && cleanId) {
+      apiTrack = await fetchEpidemicTrackDetails(cleanId);
+      if (!apiTrack) {
+        const hits = await searchEpidemicSoundTracks(cleanId.replace(/[-_]+/g, ' '), 5).catch(() => []);
+        const lowerClean = cleanId.toLowerCase();
+        apiTrack =
+          hits.find(
+            (t) =>
+              t.trackId.toLowerCase() === lowerClean ||
+              t.canonicalUrl.toLowerCase().includes(lowerClean) ||
+              t.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') === lowerClean
+          ) ||
+          hits[0] ||
+          null;
+      }
+    }
+
+    const og = await fetchOpenGraphMetadata(parsed.canonicalUrl).catch(() => null);
+    const ogTitleClean = og?.title
+      ? og.title.replace(/\s*[|\-–]\s*Epidemic Sound$/i, '').trim()
+      : '';
+
+    if (isTrack) {
+      const resolvedTitle =
+        apiTrack?.title ||
+        (ogTitleClean && !/^epidemic sound$/i.test(ogTitleClean) ? ogTitleClean : '') ||
+        'Epidemic Sound Track';
+      const resolvedArtist =
+        apiTrack?.artist ||
+        (og?.description ? og.description.replace(/^Listen to\s+/i, '').split(/\.|\bon Epidemic Sound/i)[0].trim() : '') ||
+        'Epidemic Sound';
+      const cover = apiTrack?.coverUrl || og?.image || null;
+      const streamUrl = apiTrack?.audioUrl || og?.audio || null;
+      const canonical = apiTrack?.canonicalUrl || parsed.canonicalUrl;
+
+      const meta: EmbedMetaData = {
+        provider: 'epidemic',
+        subtype: 'track',
+        trackId: apiTrack?.trackId || cleanId || null,
+        title: resolvedTitle,
+        subtitle: resolvedArtist,
+        description: og?.description || (apiTrack?.bpm ? `${apiTrack.bpm} BPM` : null),
+        avatarUrl: cover,
+        coverUrl: cover,
+        audioUrl: streamUrl,
+        durationSec: apiTrack?.durationSec ?? null,
+        bpm: apiTrack?.bpm ?? null,
+        badgeText: 'Epidemic Sound',
+        ctaLabel: 'Listen on Epidemic',
+        displayAs: 'player',
+        source: apiTrack ? 'api' : og ? 'opengraph' : 'manual',
+        fetchedAt: nowIso,
+      };
+      const outParsed = { ...parsed, canonicalUrl: canonical };
+      setCachedEmbed(canonical, outParsed, meta, resolvedTitle);
+      return { parsed: outParsed, embedMeta: meta, suggestedTitle: resolvedTitle };
+    }
+
+    // Artist / creator profile on Epidemic Sound
+    const displaySlug = cleanId ? cleanId.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) : 'Epidemic Sound';
+    const resolvedName =
+      (ogTitleClean && !/^epidemic sound$/i.test(ogTitleClean) ? ogTitleClean : '') || displaySlug;
+    const handleStr = cleanId ? `@${cleanId}` : 'Epidemic Sound';
+
+    const meta: EmbedMetaData = {
+      provider: 'epidemic',
+      subtype: 'profile',
+      title: resolvedName,
+      subtitle: handleStr,
+      description: og?.description || null,
+      avatarUrl: og?.image || null,
+      coverUrl: og?.image || null,
+      badgeText: 'Epidemic Sound',
+      handle: cleanId ? `@${cleanId}` : null,
+      ctaLabel: 'Listen on Epidemic',
+      displayAs: 'card',
+      source: og ? 'opengraph' : 'manual',
+      fetchedAt: nowIso,
+    };
+    setCachedEmbed(parsed.canonicalUrl, parsed, meta, resolvedName);
+    return { parsed, embedMeta: meta, suggestedTitle: resolvedName };
+  }
+
+  return null;
+}
+
+export interface EpidemicSearchTrack {
+  trackId: string;
+  title: string;
+  artist: string;
+  durationSec: number | null;
+  bpm: number | null;
+  coverUrl: string | null;
+  audioUrl: string | null;
+  canonicalUrl: string;
+}
+
+function getEpidemicConfig(): { apiKey: string; baseUrl: string } {
+  const cfg = getServerConfig();
+  return {
+    apiKey: cfg.epidemicSoundApiKey || '',
+    baseUrl: (cfg.epidemicSoundBaseUrl || 'https://api.epidemicsound.com').replace(/\/+$/, ''),
+  };
+}
+
+function extractEpidemicAudioFromTrackObj(raw: any, allowGenericUrl = false): string | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const stemsFull = raw?.stems?.full;
+  const candidate =
+    raw.lqMp3Url ||
+    raw.hqMp3Url ||
+    raw.mp3Url ||
+    raw.audioUrl ||
+    raw.streamUrl ||
+    raw.previewUrl ||
+    raw.audio_url ||
+    raw.stream_url ||
+    stemsFull?.lqMp3Url ||
+    stemsFull?.hqMp3Url ||
+    stemsFull?.url ||
+    raw?.audio?.lqMp3Url ||
+    raw?.audio?.url ||
+    raw?.files?.mp3 ||
+    (allowGenericUrl &&
+    typeof raw.url === 'string' &&
+    !/^https?:\/\/(www\.)?epidemicsound\.com\/track\//i.test(raw.url.trim())
+      ? raw.url
+      : null);
+  return typeof candidate === 'string' && /^https?:\/\//i.test(candidate.trim()) ? candidate.trim() : null;
+}
+
+function normalizeEpidemicTrackObj(raw: any): EpidemicSearchTrack | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const node = raw.track && typeof raw.track === 'object' ? raw.track : raw;
+  const idRaw = node.id ?? node.kosmosId ?? node.publicSlug ?? node.slug ?? raw.id;
+  if (!idRaw) return null;
+  const trackId = String(idRaw).trim();
+  const title = String(node.title || node.name || 'Epidemic Track').trim();
+
+  let artist = 'Epidemic Sound';
+  const rawMainArtists = Array.isArray(node.mainArtists)
+    ? node.mainArtists
+    : Array.isArray(node.creatives?.mainArtists)
+      ? node.creatives.mainArtists
+      : Array.isArray(node.artists)
+        ? node.artists
+        : [];
+  const mainArtistNames = rawMainArtists
+    .map((a: any) => (typeof a === 'string' ? a : a?.name))
+    .filter((v: unknown): v is string => typeof v === 'string' && v.trim().length > 0);
+  if (mainArtistNames.length > 0) {
+    artist = mainArtistNames.join(', ');
+  } else if (typeof node.artist === 'string' && node.artist.trim()) {
+    artist = node.artist.trim();
+  } else if (typeof node.mainArtist === 'string' && node.mainArtist.trim()) {
+    artist = node.mainArtist.trim();
+  }
+
+  const durRaw = Number(node.length ?? node.duration ?? node.durationSeconds ?? node.duration_sec);
+  const durationSec = Number.isFinite(durRaw) && durRaw > 0 ? Math.round(durRaw) : null;
+  const bpmRaw = Number(node.metadata?.bpm ?? node.bpm ?? node.tempo);
+  const bpm = Number.isFinite(bpmRaw) && bpmRaw > 0 ? Math.round(bpmRaw) : null;
+
+  const coverUrl =
+    node.images?.M ||
+    node.images?.L ||
+    node.images?.S ||
+    node.images?.default ||
+    node.coverArt?.sizes?.M ||
+    node.coverArt?.sizes?.L ||
+    node.coverArt?.url ||
+    node.imageUrl ||
+    node.image?.url ||
+    node.coverUrl ||
+    node.artworkUrl ||
+    null;
+
+  const audioUrl = extractEpidemicAudioFromTrackObj(node) || extractEpidemicAudioFromTrackObj(raw);
+  const slug = node.publicSlug || node.slug || trackId;
+  const rawCanonical =
+    typeof node.url === 'string' && /^https?:\/\//i.test(node.url)
+      ? node.url
+      : `https://www.epidemicsound.com/track/${encodeURIComponent(String(slug))}/`;
+
+  return {
+    trackId,
+    title,
+    artist,
+    durationSec,
+    bpm,
+    coverUrl: typeof coverUrl === 'string' && /^https?:\/\//i.test(coverUrl) ? coverUrl : null,
+    audioUrl,
+    canonicalUrl: rawCanonical,
+  };
+}
+
+async function fetchEpidemicApiJson(pathAndQuery: string): Promise<any | null> {
+  const { apiKey, baseUrl } = getEpidemicConfig();
+  if (!apiKey) return null;
+  const target = `${baseUrl}${pathAndQuery.startsWith('/') ? '' : '/'}${pathAndQuery}`;
+
+  const tryFetch = async (headers: Record<string, string>) => {
+    const res = await fetch(target, {
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'iveo-embed/1.0',
+        ...headers,
+      },
+      signal: AbortSignal.timeout(5500),
+    });
+    if (!res.ok) return { status: res.status, json: null };
+    const json = await res.json().catch(() => null);
+    return { status: res.status, json };
+  };
+
+  try {
+    let attempt = await tryFetch({ Authorization: `Bearer ${apiKey}` });
+    if (attempt.status === 401 || attempt.status === 403) {
+      attempt = await tryFetch({ 'X-Api-Key': apiKey });
+    }
+    return attempt.json;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchEpidemicTrackDetails(trackId: string): Promise<EpidemicSearchTrack | null> {
+  const cleanId = trackId.trim();
+  if (!cleanId) return null;
+  const endpoints = [
+    `/v0/tracks/${encodeURIComponent(cleanId)}`,
+    `/v0/music/tracks/${encodeURIComponent(cleanId)}`,
+    `/v1/tracks/${encodeURIComponent(cleanId)}`,
+  ];
+  for (const ep of endpoints) {
+    const data = await fetchEpidemicApiJson(ep);
+    if (!data) continue;
+    const track = normalizeEpidemicTrackObj(data.data || data.track || data);
+    if (track) return track;
+  }
+  return null;
+}
+
+export async function searchEpidemicSoundTracks(
+  query: string,
+  limit = 10
+): Promise<EpidemicSearchTrack[]> {
+  const cleanQ = (query || '').trim();
+  if (!cleanQ) return [];
+  const safeLimit = Math.max(1, Math.min(20, Math.round(limit)));
+  const encodedQ = encodeURIComponent(cleanQ);
+  const endpoints = [
+    `/v0/tracks/search?term=${encodedQ}&limit=${safeLimit}`,
+    `/v0/search/tracks?term=${encodedQ}&limit=${safeLimit}`,
+    `/v0/music/tracks?search=${encodedQ}&limit=${safeLimit}`,
+    `/v1/tracks/search?query=${encodedQ}&limit=${safeLimit}`,
+  ];
+
+  for (const ep of endpoints) {
+    const data = await fetchEpidemicApiJson(ep);
+    if (!data) continue;
+    const rawList: any[] =
+      (Array.isArray(data.items) && data.items) ||
+      (Array.isArray(data.tracks) && data.tracks) ||
+      (Array.isArray(data.results) && data.results) ||
+      (Array.isArray(data.entities?.tracks) && data.entities.tracks) ||
+      (Array.isArray(data.data?.items) && data.data.items) ||
+      (Array.isArray(data.data?.tracks) && data.data.tracks) ||
+      (Array.isArray(data.data) && data.data) ||
+      [];
+    if (rawList.length > 0) {
+      const normalized = rawList
+        .map(normalizeEpidemicTrackObj)
+        .filter((x): x is EpidemicSearchTrack => Boolean(x))
+        .slice(0, safeLimit);
+      if (normalized.length > 0) return normalized;
+    }
+  }
+  return [];
+}
+
+async function resolveAudioUrlForTrackId(trackId: string): Promise<string | null> {
+  const cleanId = trackId.trim();
+  if (!cleanId) return null;
+  // Prefer /download first because Epidemic API /download returns a direct signed MP3 URL
+  // suitable for HTML5 <audio> playback, whereas /stream returns an HLS .m3u8 playlist.
+  const endpoints: Array<{ path: string; allowGenericUrl: boolean }> = [
+    { path: `/v0/tracks/${encodeURIComponent(cleanId)}/download`, allowGenericUrl: true },
+    { path: `/v0/tracks/${encodeURIComponent(cleanId)}`, allowGenericUrl: false },
+    { path: `/v0/music/tracks/${encodeURIComponent(cleanId)}`, allowGenericUrl: false },
+    { path: `/v0/tracks/${encodeURIComponent(cleanId)}/stream`, allowGenericUrl: true },
+  ];
+  for (const ep of endpoints) {
+    const json = await fetchEpidemicApiJson(ep.path);
+    const audio = extractEpidemicAudioFromTrackObj(json?.data || json, ep.allowGenericUrl);
+    if (audio) {
+      const valid = await validateExternalFetchUrl(audio);
+      if (valid.ok) return valid.url.toString();
+    }
+  }
+  return null;
+}
+
+export async function resolveEpidemicSoundStream(input: {
+  trackId?: string | null;
+  url?: string | null;
+}): Promise<{ url: string; requiresAuthHeader?: boolean } | null> {
+  const cleanTrackId = (input.trackId || '').trim();
+  const cleanUrl = (input.url || '').trim();
+
+  if (cleanTrackId) {
+    const resolved = await resolveAudioUrlForTrackId(cleanTrackId);
+    if (resolved) return { url: resolved };
+  }
+
+  if (cleanUrl && /^https?:\/\//i.test(cleanUrl)) {
+    const parsed = toParsedEmbedFromDetected(cleanUrl);
+    if (parsed?.provider === 'epidemic' && parsed.subtype === 'track' && parsed.identifier) {
+      if (parsed.identifier !== cleanTrackId) {
+        const resolvedById = await resolveAudioUrlForTrackId(parsed.identifier);
+        if (resolvedById) return { url: resolvedById };
+      }
+      // Slug URL fallback: search track by slug words and resolve its UUID download URL
+      const hits = await searchEpidemicSoundTracks(parsed.identifier.replace(/[-_]+/g, ' '), 5).catch(() => []);
+      const lowerClean = parsed.identifier.toLowerCase();
+      const matched =
+        hits.find(
+          (t) =>
+            t.trackId.toLowerCase() === lowerClean ||
+            t.canonicalUrl.toLowerCase().includes(lowerClean) ||
+            t.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') === lowerClean
+        ) || hits[0];
+      if (matched?.trackId) {
+        const resolvedBySearch = await resolveAudioUrlForTrackId(matched.trackId);
+        if (resolvedBySearch) return { url: resolvedBySearch };
+      }
+    }
+
+    const og = await fetchOpenGraphMetadata(cleanUrl).catch(() => null);
+    if (og?.audio) {
+      const valid = await validateExternalFetchUrl(og.audio);
+      if (valid.ok) return { url: valid.url.toString() };
+    }
   }
 
   return null;

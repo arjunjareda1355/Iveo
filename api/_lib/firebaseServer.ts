@@ -649,6 +649,7 @@ export async function firebaseSaveBlocks(
           location: b?.location || null,
           download: b?.download || null,
           bluesky: b?.bluesky || null,
+          headerStyle: b?.headerStyle || null,
           startAt: b?.startAt || null,
           endAt: b?.endAt || null,
           position: Number.isFinite(Number(b?.position)) ? Number(b.position) : index,

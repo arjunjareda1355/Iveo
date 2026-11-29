@@ -31,6 +31,8 @@ export interface ServerConfig {
   pinterestAppSecret: string;
   pinterestAccessToken: string;
   pinterestOAuthEnabled: boolean;
+  epidemicSoundApiKey: string;
+  epidemicSoundBaseUrl: string;
   razorpayKeyId: string;
   razorpayKeySecret: string;
   razorpayWebhookSecret: string;
@@ -54,8 +56,30 @@ export function getServerConfig(): ServerConfig {
   const pinterestAppId = trim(env.PINTEREST_APP_ID);
   const pinterestAppSecret = trim(env.PINTEREST_APP_SECRET);
 
-  const rawSiteUrl = trim(env.SITE_URL) || trim(env.VITE_SITE_ORIGIN) || trim(env.APP_URL);
-  const resolvedAppUrl = /^https?:\/\//i.test(rawSiteUrl) ? rawSiteUrl.replace(/\/+$/, '') : 'https://iveo.site';
+  const rawPinterestFlag = trim(env.PINTEREST_OAUTH_ENABLED).toLowerCase();
+  const pinterestOAuthEnabled =
+    rawPinterestFlag === 'false'
+      ? false
+      : rawPinterestFlag === 'true' || Boolean(pinterestAppId && pinterestAppSecret);
+  const rawEpidemicBase = trim(env.EPIDEMIC_SOUND_API_BASE_URL) || 'https://api.epidemicsound.com';
+  const epidemicSoundBaseUrl = /^https?:\/\//i.test(rawEpidemicBase)
+    ? rawEpidemicBase.replace(/\/+$/, '')
+    : 'https://api.epidemicsound.com';
+
+  const rawAppUrl =
+    trim(env.APP_URL) ||
+    trim(env.SITE_URL) ||
+    trim(env.VITE_SITE_ORIGIN) ||
+    'http://localhost:3000';
+  let resolvedAppUrl = rawAppUrl.replace(/\/+$/, '');
+  try {
+    const parsed = new URL(resolvedAppUrl);
+    const host = parsed.hostname.toLowerCase();
+    const isLocal = host === 'localhost' || host.startsWith('127.') || host === '0.0.0.0';
+    resolvedAppUrl = `${isLocal ? parsed.protocol : 'https:'}//${parsed.host}`;
+  } catch {
+    resolvedAppUrl = 'https://iveo.site';
+  }
 
   return {
     nodeEnv: trim(env.NODE_ENV) || 'development',
@@ -70,7 +94,9 @@ export function getServerConfig(): ServerConfig {
     pinterestAppId,
     pinterestAppSecret,
     pinterestAccessToken: trim(env.PINTEREST_ACCESS_TOKEN),
-    pinterestOAuthEnabled: trim(env.PINTEREST_OAUTH_ENABLED).toLowerCase() === 'true',
+    pinterestOAuthEnabled,
+    epidemicSoundApiKey: trim(env.EPIDEMIC_SOUND_API_KEY),
+    epidemicSoundBaseUrl,
     razorpayKeyId: trim(env.RAZORPAY_KEY_ID) || trim(env.VITE_RAZORPAY_KEY_ID),
     razorpayKeySecret: trim(env.RAZORPAY_KEY_SECRET),
     razorpayWebhookSecret: trim(env.RAZORPAY_WEBHOOK_SECRET) || trim(env.RAZORPAY_KEY_SECRET),
@@ -129,6 +155,7 @@ export function getKnownSecretValues(): string[] {
     cfg.twitchAccessToken,
     cfg.pinterestAppSecret,
     cfg.pinterestAccessToken,
+    cfg.epidemicSoundApiKey,
     cfg.razorpayKeySecret,
     cfg.razorpayWebhookSecret,
     process.env.TOKEN_ENCRYPTION_KEY?.trim() || '',
@@ -147,10 +174,11 @@ export function redactSecrets(input: string): string {
       out = out.split(secret).join(maskSecret(secret));
     }
   }
-  // Redact common bearer tokens / pinterest tokens / Google API keys / Razorpay secrets / PEM keys if present
+  // Redact common bearer tokens / pinterest tokens / epidemic tokens / Google API keys / Razorpay secrets / PEM keys if present
   out = out
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{10,}/gi, 'Bearer [REDACTED]')
     .replace(/pina_[A-Za-z0-9_-]{12,}/g, 'pina_[REDACTED]')
+    .replace(/epidemic_(?:live|test)_[A-Za-z0-9_-]{8,}/g, 'epidemic_[REDACTED]')
     .replace(/AIza[0-9A-Za-z_-]{20,}/g, 'AIza[REDACTED]')
     .replace(/rzp_(?:live|test)_[0-9A-Za-z]{8,}/g, 'rzp_[REDACTED]')
     .replace(/-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----/g, '[REDACTED_PRIVATE_KEY]');

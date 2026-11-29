@@ -10,6 +10,7 @@ export interface OAuthStateRecord {
   mode: 'popup' | 'redirect';
   returnTo: string | null;
   ownerKey: string | null;
+  pollId?: string | null;
   createdAt: number;
   expiresAt: number;
 }
@@ -20,8 +21,14 @@ interface StoredRedirectResult {
   expiresAt: number;
 }
 
+interface StoredPollResult {
+  pollId: string;
+  payload: Record<string, any>;
+  expiresAt: number;
+}
+
 const DEFAULT_STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
-const DEFAULT_RESULT_TTL_MS = 2 * 60 * 1000; // 2 minutes
+const DEFAULT_RESULT_TTL_MS = 3 * 60 * 1000; // 3 minutes
 
 function getDataDir(): string {
   const custom = process.env.IVEO_DATA_DIR?.trim() || process.env.LOCAL_DATA_DIR?.trim();
@@ -34,6 +41,10 @@ function getStatesFilePath(): string {
 
 function getResultsFilePath(): string {
   return path.join(getDataDir(), 'oauth_results.json');
+}
+
+function getPollResultsFilePath(): string {
+  return path.join(getDataDir(), 'oauth_poll_results.json');
 }
 
 function writeJsonAtomic(filePath: string, data: unknown): void {
@@ -72,6 +83,13 @@ export function sanitizeOAuthReturnTo(raw?: string | null): string | null {
   return trimmed.slice(0, 300);
 }
 
+export function sanitizeOAuthPollId(raw?: string | null): string | null {
+  if (typeof raw !== 'string') return null;
+  const clean = raw.trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  if (clean.length < 6 || clean.length > 96) return null;
+  return clean;
+}
+
 export function createOAuthState(input: {
   provider: string;
   redirectUri: string;
@@ -79,6 +97,7 @@ export function createOAuthState(input: {
   mode?: 'popup' | 'redirect';
   returnTo?: string | null;
   ownerKey?: string | null;
+  pollId?: string | null;
   ttlMs?: number;
 }): string {
   const cleanProvider = String(input.provider || '').toLowerCase().trim();
@@ -96,6 +115,7 @@ export function createOAuthState(input: {
     mode: input.mode === 'redirect' ? 'redirect' : 'popup',
     returnTo: sanitizeOAuthReturnTo(input.returnTo),
     ownerKey: input.ownerKey ? String(input.ownerKey).trim().slice(0, 128) : null,
+    pollId: sanitizeOAuthPollId(input.pollId),
     createdAt: now,
     expiresAt: now + ttl,
   };
@@ -223,11 +243,69 @@ export function consumeOAuthRedirectResult(tokenParam: string | undefined | null
   return record.payload;
 }
 
+export function storeOAuthPollResult(pollIdParam: string | undefined | null, payload: Record<string, any>): void {
+  const pollId = sanitizeOAuthPollId(pollIdParam);
+  if (!pollId) return;
+  const file = getPollResultsFilePath();
+  const now = Date.now();
+  let rawMap: Record<string, StoredPollResult> = {};
+  if (fs.existsSync(file)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (parsed && typeof parsed === 'object') {
+        rawMap = parsed as Record<string, StoredPollResult>;
+      }
+    } catch {}
+  }
+  const nextMap: Record<string, StoredPollResult> = {};
+  for (const [k, rec] of Object.entries(rawMap)) {
+    if (rec && typeof rec.expiresAt === 'number' && rec.expiresAt > now) {
+      nextMap[k] = rec;
+    }
+  }
+  nextMap[pollId] = {
+    pollId,
+    payload,
+    expiresAt: now + DEFAULT_RESULT_TTL_MS,
+  };
+  writeJsonAtomic(file, nextMap);
+}
+
+export function consumeOAuthPollResult(pollIdParam: string | undefined | null): Record<string, any> | null {
+  const pollId = sanitizeOAuthPollId(pollIdParam);
+  if (!pollId) return null;
+  const file = getPollResultsFilePath();
+  if (!fs.existsSync(file)) return null;
+  let rawMap: Record<string, StoredPollResult> = {};
+  try {
+    rawMap = JSON.parse(fs.readFileSync(file, 'utf8')) || {};
+  } catch {
+    return null;
+  }
+  const record = rawMap[pollId];
+  const now = Date.now();
+  const nextMap: Record<string, StoredPollResult> = {};
+  for (const [k, rec] of Object.entries(rawMap)) {
+    if (k === pollId) continue;
+    if (rec && typeof rec.expiresAt === 'number' && rec.expiresAt > now) {
+      nextMap[k] = rec;
+    }
+  }
+  if (record || Object.keys(nextMap).length !== Object.keys(rawMap).length) {
+    writeJsonAtomic(file, nextMap);
+  }
+  if (!record || record.expiresAt <= now) return null;
+  return record.payload;
+}
+
 export function clearOAuthStateStoreForTests(): void {
   try {
     if (fs.existsSync(getStatesFilePath())) fs.unlinkSync(getStatesFilePath());
   } catch {}
   try {
     if (fs.existsSync(getResultsFilePath())) fs.unlinkSync(getResultsFilePath());
+  } catch {}
+  try {
+    if (fs.existsSync(getPollResultsFilePath())) fs.unlinkSync(getPollResultsFilePath());
   } catch {}
 }

@@ -31,6 +31,11 @@ import {
   ArrowDown,
   AlertTriangle,
   RefreshCw,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
+  Bold,
+  Underline,
 } from 'lucide-react';
 import { useBlocks } from '../../data/BlocksContext';
 import { useIvioSession } from '../../auth/useIvioSession';
@@ -101,8 +106,10 @@ import {
   BlockKind,
   BlockLayout,
   EmbedProvider,
+  HeaderStyleConfig,
   LinkAnimation,
 } from '../../data/types';
+import { FONT_OPTIONS, getFontCssFamily, loadGoogleFonts } from '../../lib/fonts';
 import { parseEmbedUrl } from '../../lib/embeds';
 import { isSocialEmbedProvider } from '../../lib/embedLooks';
 import { useClickCounts } from '../../data/hooks/useClickCounts';
@@ -144,7 +151,11 @@ function getFilterGroup(block: Block): Exclude<FilterCategory, 'all'> {
     const def = getProviderDefinition(provider);
     const displayAs =
       block.embedMeta?.displayAs ||
-      (block.kind === 'embed' && (provider === 'youtube' || provider === 'spotify' || provider === 'soundcloud')
+      (block.kind === 'embed' &&
+      (provider === 'youtube' ||
+        provider === 'spotify' ||
+        provider === 'soundcloud' ||
+        provider === 'epidemic')
         ? def.defaultDisplayMode
         : 'card');
     return displayAs === 'player' ? 'players' : 'social';
@@ -266,14 +277,217 @@ function getBlockSubtitle(block: Block): string {
       return [block.download?.fileFormat, block.download?.fileSize].filter(Boolean).join(' · ');
     case 'bluesky':
       return block.bluesky?.handle ? `@${block.bluesky.handle}` : cleanDisplayDestination(block.url);
-    case 'header':
-      return 'Section heading';
+    case 'header': {
+      const parts: string[] = [];
+      parts.push(block.headerStyle?.placement === 'top' ? 'Top of page' : 'In list');
+      if (block.headerStyle?.align) {
+        parts.push(
+          block.headerStyle.align.charAt(0).toUpperCase() + block.headerStyle.align.slice(1)
+        );
+      }
+      return parts.join(' · ');
+    }
     case 'divider':
       return 'Separator line';
     default:
       return cleanDisplayDestination(block.url);
   }
 }
+
+const DEFAULT_HEADER_STYLE: HeaderStyleConfig = {
+  placement: 'list',
+  align: 'center',
+  font: null,
+  size: 'md',
+  bold: true,
+  underline: false,
+  uppercase: false,
+};
+
+const HeaderStyleFields: React.FC<{
+  value: HeaderStyleConfig;
+  onChange: (next: HeaderStyleConfig) => void;
+  previewText: string;
+}> = ({ value, onChange, previewText }) => {
+  const placement = value.placement === 'top' ? 'top' : 'list';
+  const align = value.align || 'center';
+  const size = value.size || 'md';
+  const bold = value.bold !== false;
+  const underline = Boolean(value.underline);
+  const uppercase = Boolean(value.uppercase);
+  const selectedFont = value.font || '';
+
+  useEffect(() => {
+    if (selectedFont) {
+      loadGoogleFonts([selectedFont]);
+    }
+  }, [selectedFont]);
+
+  return (
+    <div className="flex flex-col gap-3 rounded-[12px] border border-border bg-surface-2/40 p-3.5">
+      {/* Live mini preview */}
+      <div className="rounded-[9px] bg-surface border border-border px-3 py-2.5">
+        <span className="block text-[10px] uppercase tracking-wider text-muted mb-1">
+          Preview ({placement === 'top' ? 'Top of page' : 'In list'})
+        </span>
+        <div
+          className="truncate"
+          style={{
+            textAlign: align,
+            fontFamily: selectedFont ? getFontCssFamily(selectedFont) : undefined,
+            fontSize: size === 'sm' ? '13px' : size === 'lg' ? '19px' : '15px',
+            fontWeight: bold ? 700 : 500,
+            textDecoration: underline ? 'underline' : 'none',
+            textTransform: uppercase ? 'uppercase' : 'none',
+          }}
+        >
+          {previewText.trim() || 'Featured work'}
+        </div>
+      </div>
+
+      {/* Placement & Alignment */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[12px] font-medium text-ink">Placement</span>
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-[10px] bg-surface border border-border">
+            {(
+              [
+                { id: 'list', label: 'In list' },
+                { id: 'top', label: 'Top of page' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onChange({ ...value, placement: opt.id })}
+                className={`h-8 rounded-[7px] text-[12px] font-medium transition-colors cursor-pointer ${
+                  placement === opt.id
+                    ? 'bg-ink text-surface'
+                    : 'text-muted hover:text-ink'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[12px] font-medium text-ink">Alignment</span>
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-[10px] bg-surface border border-border">
+            {(
+              [
+                { id: 'left', label: 'Left', Icon: AlignLeft },
+                { id: 'center', label: 'Center', Icon: AlignCenter },
+                { id: 'right', label: 'Right', Icon: AlignRight },
+              ] as const
+            ).map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                aria-label={label}
+                onClick={() => onChange({ ...value, align: id })}
+                className={`h-8 rounded-[7px] inline-flex items-center justify-center gap-1 text-[12px] font-medium transition-colors cursor-pointer ${
+                  align === id ? 'bg-ink text-surface' : 'text-muted hover:text-ink'
+                }`}
+              >
+                <Icon size={13} />
+                <span className="hidden xs:inline">{label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Font, Size & Look toggles */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="flex flex-col gap-1.5">
+          <label className="text-[12px] font-medium text-ink">Font</label>
+          <select
+            value={selectedFont}
+            onChange={(e) => onChange({ ...value, font: e.target.value || null })}
+            className="h-10 px-2.5 bg-surface border border-border rounded-[10px] text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-ink"
+          >
+            <option value="">Page theme default</option>
+            {FONT_OPTIONS.slice(0, 28).map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[12px] font-medium text-ink">Size</span>
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-[10px] bg-surface border border-border">
+            {(
+              [
+                { id: 'sm', label: 'Small' },
+                { id: 'md', label: 'Medium' },
+                { id: 'lg', label: 'Large' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onChange({ ...value, size: opt.id })}
+                className={`h-8 rounded-[7px] text-[12px] font-medium transition-colors cursor-pointer ${
+                  size === opt.id ? 'bg-ink text-surface' : 'text-muted hover:text-ink'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        <button
+          type="button"
+          onClick={() => onChange({ ...value, bold: !bold })}
+          aria-pressed={bold}
+          className={`h-8 px-3 rounded-[9px] border text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+            bold
+              ? 'bg-ink text-surface border-ink'
+              : 'bg-surface text-ink border-border hover:border-border-strong'
+          }`}
+        >
+          <Bold size={13} />
+          <span>Bold</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onChange({ ...value, underline: !underline })}
+          aria-pressed={underline}
+          className={`h-8 px-3 rounded-[9px] border text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+            underline
+              ? 'bg-ink text-surface border-ink'
+              : 'bg-surface text-ink border-border hover:border-border-strong'
+          }`}
+        >
+          <Underline size={13} />
+          <span>Underline</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onChange({ ...value, uppercase: !uppercase })}
+          aria-pressed={uppercase}
+          className={`h-8 px-3 rounded-[9px] border text-[12px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
+            uppercase
+              ? 'bg-ink text-surface border-ink'
+              : 'bg-surface text-ink border-border hover:border-border-strong'
+          }`}
+        >
+          <span className="text-[11px] font-bold">AA</span>
+          <span>Uppercase</span>
+        </button>
+      </div>
+    </div>
+  );
+};
 
 export const LinksTab: React.FC = () => {
   const clickCounts = useClickCounts();
@@ -361,6 +575,7 @@ export const LinksTab: React.FC = () => {
   } | null>(null);
   const [isAddingLink, setIsAddingLink] = useState(false);
   const [newHeaderTitle, setNewHeaderTitle] = useState('');
+  const [newHeaderStyle, setNewHeaderStyle] = useState<HeaderStyleConfig>(DEFAULT_HEADER_STYLE);
   const [isAddingHeader, setIsAddingHeader] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
 
@@ -371,6 +586,7 @@ export const LinksTab: React.FC = () => {
   const [editLayout, setEditLayout] = useState<BlockLayout>('classic');
   const [editAnimation, setEditAnimation] = useState<LinkAnimation>('none');
   const [editBadge, setEditBadge] = useState<string>('');
+  const [editHeaderStyle, setEditHeaderStyle] = useState<HeaderStyleConfig>(DEFAULT_HEADER_STYLE);
   const [editStartAt, setEditStartAt] = useState<string | null>(null);
   const [editEndAt, setEditEndAt] = useState<string | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
@@ -539,6 +755,7 @@ export const LinksTab: React.FC = () => {
     setNewLinkUrl('');
     setNewLinkEnrichMeta(null);
     setNewHeaderTitle('');
+    setNewHeaderStyle(DEFAULT_HEADER_STYLE);
     setComposerError(null);
   };
 
@@ -605,8 +822,9 @@ export const LinksTab: React.FC = () => {
     setComposerError(null);
     setIsAddingHeader(true);
     try {
-      await addHeader(trimmed.slice(0, 40));
+      await addHeader(trimmed.slice(0, 40), newHeaderStyle);
       handleCloseComposer();
+      showToast('Header added');
     } catch {
       setComposerError("Couldn't add header. Try again.");
     } finally {
@@ -634,6 +852,10 @@ export const LinksTab: React.FC = () => {
     setEditLayout(block.layout || 'classic');
     setEditAnimation(block.animation || 'none');
     setEditBadge(block.badge || '');
+    setEditHeaderStyle({
+      ...DEFAULT_HEADER_STYLE,
+      ...(block.headerStyle || {}),
+    });
     setEditStartAt(block.startAt);
     setEditEndAt(block.endAt);
     setEditError(null);
@@ -789,6 +1011,29 @@ export const LinksTab: React.FC = () => {
   const handleSaveEdit = async (block: Block) => {
     setEditError(null);
 
+    if (block.kind === 'header') {
+      const trimmed = editTitle.trim();
+      if (!trimmed) {
+        setEditError('Heading text is required.');
+        return;
+      }
+      setIsSavingEdit(true);
+      try {
+        await updateBlock(block.id, {
+          title: trimmed.slice(0, 40),
+          url: null,
+          headerStyle: editHeaderStyle,
+        });
+        setEditingBlockId(null);
+        showToast('Saved');
+      } catch {
+        setEditError("Couldn't save changes.");
+      } finally {
+        setIsSavingEdit(false);
+      }
+      return;
+    }
+
     if (editStartAt && editEndAt) {
       if (new Date(editEndAt) <= new Date(editStartAt)) {
         setEditError('Hide time must be after the show time.');
@@ -833,22 +1078,6 @@ export const LinksTab: React.FC = () => {
         } else {
           setEditError("Couldn't save changes.");
         }
-      } finally {
-        setIsSavingEdit(false);
-      }
-    } else if (block.kind === 'header') {
-      const trimmed = editTitle.trim();
-      if (!trimmed) {
-        setEditError('Heading text is required.');
-        return;
-      }
-      setIsSavingEdit(true);
-      try {
-        await updateBlock(block.id, { title: trimmed.slice(0, 40), url: null });
-        setEditingBlockId(null);
-        showToast('Saved');
-      } catch {
-        setEditError("Couldn't save changes.");
       } finally {
         setIsSavingEdit(false);
       }
@@ -1157,7 +1386,17 @@ export const LinksTab: React.FC = () => {
         {activeComposer === 'header' && (
           <Card className="border-ink/30">
             <form onSubmit={handleCreateHeader} className="flex flex-col gap-3.5">
-              <h3 className="text-[16px] font-semibold text-ink">New section header</h3>
+              <div className="flex items-center justify-between">
+                <h3 className="text-[16px] font-semibold text-ink">New section header</h3>
+                <button
+                  type="button"
+                  onClick={handleCloseComposer}
+                  aria-label="Close"
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-muted hover:text-ink hover:bg-surface-2 transition-colors cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between">
                   <label htmlFor="new-header-title" className="text-[14px] font-medium text-ink">
@@ -1178,6 +1417,12 @@ export const LinksTab: React.FC = () => {
                   className="h-11 px-3 bg-surface border border-border rounded-[10px] text-[14px] text-ink focus-visible:outline-2 focus-visible:outline-ink"
                 />
               </div>
+
+              <HeaderStyleFields
+                value={newHeaderStyle}
+                onChange={setNewHeaderStyle}
+                previewText={newHeaderTitle}
+              />
 
               {composerError && (
                 <p className="text-[13px] text-[color:var(--error,#B3261E)]" role="alert">
@@ -1972,6 +2217,14 @@ export const LinksTab: React.FC = () => {
                         className="h-11 px-3 bg-surface border border-border rounded-[10px] text-[14px] text-ink focus-visible:outline-2 focus-visible:outline-ink"
                       />
                     </div>
+
+                    {isHeader && (
+                      <HeaderStyleFields
+                        value={editHeaderStyle}
+                        onChange={setEditHeaderStyle}
+                        previewText={editTitle}
+                      />
+                    )}
 
                     {isLink && (
                       <div className="flex flex-col gap-1.5">

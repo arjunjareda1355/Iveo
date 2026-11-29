@@ -1045,7 +1045,7 @@ export function resolveYouTubeOAuthRedirectUri(requestOrigin?: string): string {
 
 export function buildYouTubeOAuthUrl(
   requestOrigin?: string,
-  options: { mode?: 'popup' | 'redirect'; returnTo?: string | null; ownerKey?: string | null } = {}
+  options: { mode?: 'popup' | 'redirect'; returnTo?: string | null; ownerKey?: string | null; pollId?: string | null } = {}
 ): { url: string; redirectUri: string; state: string } | null {
   const creds = getGoogleOAuthCredentials();
   if (!creds) return null;
@@ -1057,6 +1057,7 @@ export function buildYouTubeOAuthUrl(
     mode: options.mode || 'popup',
     returnTo: options.returnTo,
     ownerKey: options.ownerKey,
+    pollId: options.pollId,
   });
 
   const params = new URLSearchParams({
