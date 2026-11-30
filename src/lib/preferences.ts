@@ -294,6 +294,7 @@ export interface IveoPreferences {
   whatsappNumber?: string | null;
   customSeoTitle?: string | null;
   customSeoDescription?: string | null;
+  hideFromSearch?: boolean;
   fontSettings?: FontSettings | null;
   buttonColors?: ButtonColors | null;
   layoutSettings?: LayoutSettings | null;
@@ -324,6 +325,7 @@ export const DEFAULT_PREFERENCES: IveoPreferences = {
   whatsappNumber: null,
   customSeoTitle: null,
   customSeoDescription: null,
+  hideFromSearch: false,
   fontSettings: null,
   buttonColors: null,
   layoutSettings: null,
@@ -444,6 +446,8 @@ export function parsePreferences(raw: unknown): IveoPreferences {
       ? record.customSeoDescription.trim()
       : null;
 
+  const hideFromSearch = record.hideFromSearch === true;
+
   const fontSettings = parseFontSettings(record.fontSettings);
   const buttonColors = parseButtonColors(record.buttonColors);
   const layoutSettings = parseLayoutSettings(record.layoutSettings);
@@ -480,6 +484,7 @@ export function parsePreferences(raw: unknown): IveoPreferences {
     whatsappNumber,
     customSeoTitle,
     customSeoDescription,
+    hideFromSearch,
     fontSettings,
     buttonColors,
     layoutSettings,

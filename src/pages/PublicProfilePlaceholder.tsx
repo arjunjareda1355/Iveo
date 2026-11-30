@@ -26,12 +26,15 @@ import { isAllowedAvatarUrl } from '../lib/avatar';
 import { Loader } from '../components/ui/Loader';
 import { resolveTokens } from '../lib/appearance/resolveTokens';
 import { buildProfileSeoDescription, buildProfileSeoTitle } from '../lib/seoMeta';
+import { computeShareVersion } from '../lib/share-image';
 
 export interface PublicProfilePlaceholderProps {
   usernameOverride?: string;
 }
 
-function upsertMetaTag(attr: 'name' | 'property', key: string, content: string): HTMLMetaElement {
+type MetaAttr = 'name' | 'property';
+
+function upsertMetaTag(attr: MetaAttr, key: string, content: string): HTMLMetaElement {
   let el = document.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`);
   if (!el) {
     el = document.createElement('meta');
@@ -40,6 +43,31 @@ function upsertMetaTag(attr: 'name' | 'property', key: string, content: string):
   }
   el.setAttribute('content', content);
   return el;
+}
+
+function captureAndSetMeta(
+  attr: MetaAttr,
+  key: string,
+  content: string,
+  restorers: Array<() => void>
+) {
+  const existing = document.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`);
+  if (existing) {
+    const prevContent = existing.getAttribute('content');
+    restorers.push(() => {
+      if (prevContent !== null) {
+        existing.setAttribute('content', prevContent);
+      } else {
+        existing.removeAttribute('content');
+      }
+    });
+    existing.setAttribute('content', content);
+  } else {
+    const created = upsertMetaTag(attr, key, content);
+    restorers.push(() => {
+      created.remove();
+    });
+  }
 }
 
 export const PublicProfilePlaceholder: React.FC<PublicProfilePlaceholderProps> = ({ usernameOverride }) => {
@@ -368,57 +396,128 @@ const PublicProfilePlaceholderInner: React.FC<{ clean: string; isReservedName: b
     };
   }, [pageData?.profile?.vibeId, pageData?.profile]);
 
-  // Set document title, robots, canonical, OpenGraph, Twitter, and Schema.org JSON-LD SEO metadata
+  // Dynamic meta title, description, robots, canonical, OpenGraph, Twitter/X, and Schema.org JSON-LD setter
   useEffect(() => {
+    let cancelled = false;
+    const prevDocumentTitle = document.title;
+    const restorers: Array<() => void> = [];
+
     const canonicalHref = pageUrl(clean);
     let canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
-    if (!canonical) {
+    if (canonical) {
+      const prevCanonicalHref = canonical.getAttribute('href');
+      restorers.push(() => {
+        if (prevCanonicalHref !== null) {
+          canonical!.setAttribute('href', prevCanonicalHref);
+        } else {
+          canonical!.removeAttribute('href');
+        }
+      });
+      canonical.href = canonicalHref;
+    } else {
       canonical = document.createElement('link');
       canonical.rel = 'canonical';
+      canonical.href = canonicalHref;
       document.head.appendChild(canonical);
+      restorers.push(() => canonical?.remove());
     }
-    const prevCanonicalHref = canonical.getAttribute('href');
-    canonical.href = canonicalHref;
+
+    const origin = typeof window !== 'undefined' ? window.location.origin : SITE_ORIGIN;
+    const setJsonLdScript = (id: string, data: Record<string, unknown> | null) => {
+      const existing = document.getElementById(id) as HTMLScriptElement | null;
+      if (!data) {
+        if (existing) existing.remove();
+        return;
+      }
+      let el = existing;
+      if (!el) {
+        el = document.createElement('script');
+        el.id = id;
+        el.type = 'application/ld+json';
+        document.head.appendChild(el);
+      }
+      el.textContent = JSON.stringify(data);
+    };
+
+    const applyDynamicMeta = (opts: {
+      title: string;
+      description: string;
+      robots: string;
+      ogType: 'profile' | 'website';
+      ogTitle: string;
+      ogDescription: string;
+      ogImage: string;
+      ogImageAlt: string;
+      profileUsername?: string;
+    }) => {
+      document.title = opts.title;
+      captureAndSetMeta('name', 'description', opts.description, restorers);
+      captureAndSetMeta('name', 'robots', opts.robots, restorers);
+      captureAndSetMeta('property', 'og:type', opts.ogType, restorers);
+      captureAndSetMeta('property', 'og:locale', 'en_US', restorers);
+      captureAndSetMeta('property', 'og:site_name', 'Iveo', restorers);
+      captureAndSetMeta('property', 'og:title', opts.ogTitle, restorers);
+      captureAndSetMeta('property', 'og:description', opts.ogDescription, restorers);
+      captureAndSetMeta('property', 'og:url', canonicalHref, restorers);
+      captureAndSetMeta('property', 'og:image', opts.ogImage, restorers);
+      captureAndSetMeta('property', 'og:image:type', 'image/png', restorers);
+      captureAndSetMeta('property', 'og:image:width', '1200', restorers);
+      captureAndSetMeta('property', 'og:image:height', '630', restorers);
+      captureAndSetMeta('property', 'og:image:alt', opts.ogImageAlt, restorers);
+      if (opts.profileUsername) {
+        captureAndSetMeta('property', 'profile:username', opts.profileUsername, restorers);
+      }
+      captureAndSetMeta('name', 'twitter:card', 'summary_large_image', restorers);
+      captureAndSetMeta('name', 'twitter:site', '@iveosite', restorers);
+      captureAndSetMeta('name', 'twitter:title', opts.ogTitle, restorers);
+      captureAndSetMeta('name', 'twitter:description', opts.ogDescription, restorers);
+      captureAndSetMeta('name', 'twitter:image', opts.ogImage, restorers);
+      captureAndSetMeta('name', 'twitter:image:alt', opts.ogImageAlt, restorers);
+    };
 
     if (pageData?.profile) {
-      const display = pageData.profile.displayName || `@${clean}`;
+      const profile = pageData.profile;
+      const display = profile.displayName || `@${clean}`;
       const titleText = buildProfileSeoTitle({
         username: clean,
-        displayName: pageData.profile.displayName,
-        customSeoTitle: pageData.profile.customSeoTitle,
+        displayName: profile.displayName,
+        customSeoTitle: profile.customSeoTitle,
       });
-      document.title = titleText;
 
-      const bioClean = pageData.profile.bio?.trim() || '';
+      const bioClean = profile.bio?.trim() || '';
       const descText = buildProfileSeoDescription({
         username: clean,
-        displayName: pageData.profile.displayName,
+        displayName: profile.displayName,
         bio: bioClean,
-        customSeoDescription: pageData.profile.customSeoDescription,
+        customSeoDescription: profile.customSeoDescription,
       });
 
-      const robotsValue = pageData.profile.hideFromSearch ? 'noindex, nofollow' : 'index, follow';
-      const origin = typeof window !== 'undefined' ? window.location.origin : SITE_ORIGIN;
-      const ogImageUrl = `${origin}/api/og?u=${encodeURIComponent(clean)}`;
+      const robotsValue = profile.hideFromSearch ? 'noindex, nofollow' : 'index, follow';
+      const baseOgImageUrl = `${origin}/api/og?u=${encodeURIComponent(clean)}`;
+      const ogAlt = `${display}'s personal profile on Iveo`;
 
-      upsertMetaTag('name', 'description', descText);
-      upsertMetaTag('name', 'robots', robotsValue);
-      upsertMetaTag('property', 'og:type', 'profile');
-      upsertMetaTag('property', 'og:locale', 'en_US');
-      upsertMetaTag('property', 'og:site_name', 'Iveo');
-      upsertMetaTag('property', 'og:title', titleText);
-      upsertMetaTag('property', 'og:description', descText);
-      upsertMetaTag('property', 'og:url', canonicalHref);
-      upsertMetaTag('property', 'og:image', ogImageUrl);
-      upsertMetaTag('property', 'og:image:type', 'image/png');
-      upsertMetaTag('property', 'profile:username', clean);
-      upsertMetaTag('name', 'twitter:card', 'summary_large_image');
-      upsertMetaTag('name', 'twitter:site', '@iveosite');
-      upsertMetaTag('name', 'twitter:title', titleText);
-      upsertMetaTag('name', 'twitter:description', descText);
-      upsertMetaTag('name', 'twitter:image', ogImageUrl);
+      applyDynamicMeta({
+        title: titleText,
+        description: descText,
+        robots: robotsValue,
+        ogType: 'profile',
+        ogTitle: titleText,
+        ogDescription: descText,
+        ogImage: baseOgImageUrl,
+        ogImageAlt: ogAlt,
+        profileUsername: clean,
+      });
 
-      const socialUrls = Object.values(pageData.profile.socials || {})
+      void computeShareVersion(profile.displayName, bioClean, profile.avatarUrl, profile.vibeId).then(
+        (ver) => {
+          if (cancelled || !ver) return;
+          const versionedOgUrl = `${origin}/api/og?u=${encodeURIComponent(clean)}&v=${encodeURIComponent(ver)}`;
+          upsertMetaTag('property', 'og:image', versionedOgUrl);
+          upsertMetaTag('name', 'twitter:image', versionedOgUrl);
+        }
+      );
+
+      const socialUrls = Object.values(profile.socials || {})
         .filter((val): val is string => typeof val === 'string' && val.trim().length > 0)
         .map((val) => formatExternalUrl(val));
 
@@ -445,47 +544,96 @@ const PublicProfilePlaceholderInner: React.FC<{ clean: string; isReservedName: b
         url: canonicalHref,
       };
       if (bioClean || descText) mainEntity.description = bioClean || descText;
-      if (pageData.profile.avatarUrl) {
-        mainEntity.image = pageData.profile.avatarUrl.startsWith('/')
-          ? `${origin}${pageData.profile.avatarUrl}`
-          : pageData.profile.avatarUrl;
+      if (profile.avatarUrl) {
+        mainEntity.image = profile.avatarUrl.startsWith('/')
+          ? `${origin}${profile.avatarUrl}`
+          : profile.avatarUrl;
       }
       if (sameAs.length > 0) {
         mainEntity.sameAs = sameAs;
       }
 
-      let ldScript = document.getElementById('iveo-profile-jsonld') as HTMLScriptElement | null;
-      if (!ldScript) {
-        ldScript = document.createElement('script');
-        ldScript.id = 'iveo-profile-jsonld';
-        ldScript.type = 'application/ld+json';
-        document.head.appendChild(ldScript);
-      }
-      ldScript.textContent = JSON.stringify({
+      const profileJsonLd: Record<string, unknown> = {
         '@context': 'https://schema.org',
         '@type': 'ProfilePage',
         '@id': `${canonicalHref}#profile`,
         url: canonicalHref,
+        name: titleText,
+        description: descText,
         inLanguage: 'en',
         mainEntityOfPage: {
           '@type': 'WebPage',
           '@id': canonicalHref,
         },
         mainEntity,
+      };
+      if (profile.updatedAt) {
+        profileJsonLd.dateModified = profile.updatedAt;
+      }
+      setJsonLdScript('iveo-profile-jsonld', profileJsonLd);
+
+      const publicLinks = (pageData.links || []).filter((blk) => Boolean(blk.url) && !blk.isProtected);
+      setJsonLdScript(
+        'iveo-profile-links-jsonld',
+        publicLinks.length > 0
+          ? {
+              '@context': 'https://schema.org',
+              '@type': 'ItemList',
+              name: `${display} links and projects`,
+              numberOfItems: Math.min(publicLinks.length, 30),
+              itemListElement: publicLinks.slice(0, 30).map((blk, idx) => ({
+                '@type': 'ListItem',
+                position: idx + 1,
+                name: String(blk.title || blk.url),
+                url: String(blk.url),
+              })),
+            }
+          : null
+      );
+    } else if (isLoading) {
+      // Do not flash "Page not found" or "noindex" before profile payload resolves
+      const loadingTitle = `@${clean} | Iveo`;
+      const loadingDesc = `Explore @${clean}'s links, social profiles, and projects on Iveo.`;
+      applyDynamicMeta({
+        title: loadingTitle,
+        description: loadingDesc,
+        robots: 'index, follow',
+        ogType: 'profile',
+        ogTitle: loadingTitle,
+        ogDescription: loadingDesc,
+        ogImage: `${origin}/api/og?u=${encodeURIComponent(clean)}`,
+        ogImageAlt: `@${clean} on Iveo`,
+        profileUsername: clean,
       });
     } else {
-      document.title = `Page not found (@${clean}) | Iveo`;
-      upsertMetaTag('name', 'robots', 'noindex, nofollow');
+      const notFoundTitle = `Page not found (@${clean}) | Iveo`;
+      const notFoundDesc = 'This Iveo profile could not be found.';
+      applyDynamicMeta({
+        title: notFoundTitle,
+        description: notFoundDesc,
+        robots: 'noindex, nofollow',
+        ogType: 'website',
+        ogTitle: 'Page not found | Iveo',
+        ogDescription: notFoundDesc,
+        ogImage: `${origin}/api/og`,
+        ogImageAlt: 'Iveo – One Link for Everything You Create',
+      });
+      setJsonLdScript('iveo-profile-jsonld', null);
+      setJsonLdScript('iveo-profile-links-jsonld', null);
     }
 
     return () => {
-      const ldScript = document.getElementById('iveo-profile-jsonld');
-      if (ldScript) ldScript.remove();
-      if (canonical && prevCanonicalHref) {
-        canonical.href = prevCanonicalHref;
+      cancelled = true;
+      document.title = prevDocumentTitle;
+      for (let i = restorers.length - 1; i >= 0; i--) {
+        try {
+          restorers[i]();
+        } catch {}
       }
+      setJsonLdScript('iveo-profile-jsonld', null);
+      setJsonLdScript('iveo-profile-links-jsonld', null);
     };
-  }, [pageData, clean]);
+  }, [pageData, clean, isLoading]);
 
   // Execute third-party integrations (Google Analytics 4 & Meta Pixel) when configured on public page
   useEffect(() => {

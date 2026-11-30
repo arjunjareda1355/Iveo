@@ -1079,6 +1079,8 @@ export async function validateProfileSeo(origin: string, username: string) {
     });
   }
 
+  const pageVersion = await version(page);
+
   return {
     username: page.username,
     displayName: page.displayName,
@@ -1087,10 +1089,13 @@ export async function validateProfileSeo(origin: string, username: string) {
     httpStatus: payload.decision.httpStatus,
     robotsDirective: payload.decision.robotsDirective,
     reason: payload.decision.reason,
+    hideFromSearch: Boolean(page.hideFromSearch),
+    customSeoTitle: page.customSeoTitle || null,
+    customSeoDescription: page.customSeoDescription || null,
     canonical,
     title,
     description,
-    ogImage: ogImageAddress(origin, page.username),
+    ogImage: ogImageAddress(origin, page.username, pageVersion),
     issues,
   };
 }
@@ -1220,6 +1225,7 @@ export async function buildUserSeoOverview(
   isAdmin = false
 ) {
   const clean = (username || '').replace(/^@+/, '').toLowerCase().trim();
+  const canonicalDomain = getCanonicalSiteOrigin();
   const [validation, events, engineStatus] = await Promise.all([
     validateProfileSeo(origin, clean),
     listSeoIntegrationEvents({ scope: clean, limit: 20 }),
@@ -1229,10 +1235,15 @@ export async function buildUserSeoOverview(
   return {
     username: clean,
     isAdmin,
-    canonicalDomain: getCanonicalSiteOrigin(),
+    canonicalDomain,
+    publicUrl: pageAddress(canonicalDomain, clean),
+    ogImageUrl: (validation as any).ogImage || ogImageAddress(canonicalDomain, clean),
+    hideFromSearch: Boolean((validation as any).hideFromSearch),
+    customSeoTitle: (validation as any).customSeoTitle || null,
+    customSeoDescription: (validation as any).customSeoDescription || null,
     validation,
     sitemapIncluded: Boolean(validation.found && validation.indexable),
-    sitemapUrl: `${getCanonicalSiteOrigin()}/sitemap-profiles.xml`,
+    sitemapUrl: `${canonicalDomain}/sitemap-profiles.xml`,
     engines: {
       gscActive: engineStatus.gscConfigured,
       bingActive: engineStatus.bingConfigured,

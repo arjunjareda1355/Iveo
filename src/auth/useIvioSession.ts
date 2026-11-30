@@ -66,6 +66,7 @@ export interface IveoSession {
   whatsappNumber?: string | null;
   customSeoTitle?: string | null;
   customSeoDescription?: string | null;
+  hideFromSearch: boolean;
   fontSettings?: FontSettings | null;
   buttonColors?: ButtonColors | null;
   layoutSettings?: LayoutSettings | null;
@@ -120,6 +121,7 @@ const FALLBACK_SESSION: IveoSession = {
   whatsappNumber: null,
   customSeoTitle: null,
   customSeoDescription: null,
+  hideFromSearch: false,
   fontSettings: null,
   buttonColors: null,
   layoutSettings: null,
@@ -415,6 +417,10 @@ function useClerkSession(): IveoSession {
     serverProfile?.customSeoDescription !== undefined
       ? serverProfile.customSeoDescription
       : (preferences.customSeoDescription || null);
+  const hideFromSearch =
+    serverProfile?.hideFromSearch !== undefined
+      ? Boolean(serverProfile.hideFromSearch)
+      : Boolean(preferences.hideFromSearch);
   const fontSettings =
     serverProfile?.fontSettings !== undefined
       ? serverProfile.fontSettings
@@ -464,6 +470,7 @@ function useClerkSession(): IveoSession {
     whatsappNumber,
     customSeoTitle,
     customSeoDescription,
+    hideFromSearch,
     fontSettings,
     buttonColors,
     layoutSettings,
@@ -576,6 +583,7 @@ function useClerkSession(): IveoSession {
       whatsappNumber,
       customSeoTitle,
       customSeoDescription,
+      hideFromSearch,
       fontSettings,
       buttonColors,
       layoutSettings,
@@ -605,6 +613,7 @@ function useClerkSession(): IveoSession {
       socials: {},
       socialsPosition: 'top',
       onboardingComplete: false,
+      hideFromSearch: false,
       plan: 'free',
       isPro: false,
       planSource: 'free',
@@ -661,6 +670,7 @@ function useClerkSession(): IveoSession {
         whatsappNumber,
         customSeoTitle,
         customSeoDescription,
+        hideFromSearch,
         fontSettings,
         buttonColors,
         layoutSettings,
@@ -833,6 +843,7 @@ function useClerkSession(): IveoSession {
             whatsappNumber: mergedSnap.whatsappNumber !== undefined ? mergedSnap.whatsappNumber : parsed.whatsappNumber,
             customSeoTitle: mergedSnap.customSeoTitle !== undefined ? mergedSnap.customSeoTitle : parsed.customSeoTitle,
             customSeoDescription: mergedSnap.customSeoDescription !== undefined ? mergedSnap.customSeoDescription : parsed.customSeoDescription,
+            hideFromSearch: mergedSnap.hideFromSearch !== undefined ? Boolean(mergedSnap.hideFromSearch) : Boolean(parsed.hideFromSearch),
             fontSettings: nextFontSettings,
             buttonColors: nextButtonColors,
             layoutSettings: nextLayoutSettings,
@@ -1054,6 +1065,7 @@ function useClerkSession(): IveoSession {
     whatsappNumber,
     customSeoTitle,
     customSeoDescription,
+    hideFromSearch,
     fontSettings,
     buttonColors,
     layoutSettings,
@@ -1099,6 +1111,7 @@ function useDemoSession(): IveoSession {
     whatsappNumber: string | null;
     customSeoTitle: string | null;
     customSeoDescription: string | null;
+    hideFromSearch: boolean;
     fontSettings: FontSettings | null;
     buttonColors: ButtonColors | null;
     layoutSettings: LayoutSettings | null;
@@ -1122,6 +1135,7 @@ function useDemoSession(): IveoSession {
       whatsappNumber: null as string | null,
       customSeoTitle: null as string | null,
       customSeoDescription: null as string | null,
+      hideFromSearch: false,
       fontSettings: null as FontSettings | null,
       buttonColors: null as ButtonColors | null,
       layoutSettings: null as LayoutSettings | null,
@@ -1199,6 +1213,7 @@ function useDemoSession(): IveoSession {
     whatsappNumber: demoState.whatsappNumber,
     customSeoTitle: demoState.customSeoTitle,
     customSeoDescription: demoState.customSeoDescription,
+    hideFromSearch: Boolean(demoState.hideFromSearch),
     fontSettings: demoState.fontSettings,
     buttonColors: demoState.buttonColors,
     layoutSettings: demoState.layoutSettings,
@@ -1235,6 +1250,7 @@ function useDemoSession(): IveoSession {
         ...(patch.whatsappNumber !== undefined ? { whatsappNumber: patch.whatsappNumber } : {}),
         ...(patch.customSeoTitle !== undefined ? { customSeoTitle: patch.customSeoTitle } : {}),
         ...(patch.customSeoDescription !== undefined ? { customSeoDescription: patch.customSeoDescription } : {}),
+        ...(patch.hideFromSearch !== undefined ? { hideFromSearch: Boolean(patch.hideFromSearch) } : {}),
         ...(patch.fontSettings !== undefined ? { fontSettings: patch.fontSettings } : {}),
         ...(patch.buttonColors !== undefined ? { buttonColors: patch.buttonColors } : {}),
         ...(patch.layoutSettings !== undefined ? { layoutSettings: patch.layoutSettings } : {}),

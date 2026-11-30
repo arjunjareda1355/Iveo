@@ -47,7 +47,7 @@ import {
   DEFAULT_BACKGROUND_CONFIG,
   parseBackgroundConfig,
 } from '../../src/lib/preferences.ts';
-import { isAllowedAvatarHost } from './publicPage.ts';
+import { isAllowedAvatarHost, loadPublicPage } from './publicPage.ts';
 import { isDeletedPurgeExpired, selectFresherProfile } from './profileMerge.ts';
 import { RESERVED, isPrivilegedEmailServer } from './usernames.ts';
 import { getCanonicalSiteOrigin, getSiteOrigin } from './env.ts';
@@ -81,6 +81,7 @@ import {
 import {
   buildUserSeoOverview,
   evaluateProfileIndexability,
+  generateSitemapXml,
   getAllUnifiedProfiles,
   getSeoHealthReport,
   invalidateSitemapCache,
@@ -95,6 +96,7 @@ import {
   inspectUrlWithGsc,
   notifyIndexNow,
   saveGscRuntimeConfigAsync,
+  submitSitemapsToSearchEngines,
   testGscConnection,
 } from './searchEngines.ts';
 import { appendSeoIntegrationEvent } from './seoIntegrationsStore.ts';
@@ -2710,8 +2712,17 @@ export async function handleSeoMeOverview(req: ExpressReq, res: ExpressRes) {
 
   try {
     const overview = await buildUserSeoOverview(getCanonicalSiteOrigin(), scope.username, scope.isAdmin);
+    const nextAllowedMs = userSeoSubmitCooldown.get(scope.username) || 0;
+    const submitCooldownRemainingSec = Math.max(0, Math.ceil((nextAllowedMs - Date.now()) / 1000));
     res.setHeader('Cache-Control', 'no-store, max-age=0');
-    return res.status(200).json({ ok: true, overview });
+    return res.status(200).json({
+      ok: true,
+      overview: {
+        ...overview,
+        submitCooldownRemainingSec,
+        nextAllowedAt: submitCooldownRemainingSec > 0 ? new Date(nextAllowedMs).toISOString() : null,
+      },
+    });
   } catch (err: any) {
     return res.status(500).json({ ok: false, error: 'seo_me_overview_failed', message: err?.message });
   }
@@ -2740,19 +2751,48 @@ export async function handleSeoMeValidate(req: ExpressReq, res: ExpressRes) {
  * Creator-scoped live URL inspect (only own handle unless admin).
  */
 export async function handleSeoMeInspect(req: ExpressReq, res: ExpressRes) {
+  if (!isSafeSameOriginMutation(req)) {
+    return res.status(403).json({ ok: false, error: 'forbidden_origin' });
+  }
   const requested = String(req.body?.username || req.query.u || '').trim() || null;
   const scope = await resolveVerifiedCreatorScope(req, res, requested);
   if (!scope) return;
 
   try {
-    const canonical = `${getCanonicalSiteOrigin()}/@${encodeURIComponent(scope.username)}`;
-    const [localValidation, gsc] = await Promise.all([
-      validateProfileSeo(getCanonicalSiteOrigin(), scope.username),
+    const canonicalOrigin = getCanonicalSiteOrigin();
+    const canonical = `${canonicalOrigin}/@${encodeURIComponent(scope.username)}`;
+    const [localValidation, gscRaw] = await Promise.all([
+      validateProfileSeo(canonicalOrigin, scope.username),
       inspectUrlWithGsc(canonical),
     ]);
+    const gsc = gscRaw
+      ? {
+          ...gscRaw,
+          ...(gscRaw.error ? { error: redactSecrets(gscRaw.error) } : {}),
+        }
+      : { configured: false, ok: false, error: 'GSC status unavailable.' };
+
+    await appendSeoIntegrationEvent({
+      type: 'url_inspect',
+      scope: scope.username,
+      provider: gsc.ok ? 'gsc' : 'seo',
+      targetUrl: canonical,
+      httpStatus: 200,
+      outcome: gsc.ok ? 'success' : gsc.configured ? 'info' : 'not_configured',
+      detail: redactSecrets(
+        gsc.ok
+          ? `${gsc.verdict || 'UNKNOWN'} (${gsc.coverageState || 'Unknown'})`
+          : localValidation.indexable
+            ? `local indexable (${gsc.error || 'GSC standby'})`
+            : `not indexable (${localValidation.reason})`
+      ),
+    }).catch(() => {});
+
     return res.status(200).json({
       ok: true,
       targetUrl: canonical,
+      sitemapUrl: `${canonicalOrigin}/sitemap-profiles.xml`,
+      sitemapIncluded: Boolean(localValidation.found && localValidation.indexable),
       localValidation,
       gsc,
     });
@@ -2766,33 +2806,71 @@ export async function handleSeoMeInspect(req: ExpressReq, res: ExpressRes) {
  * Creator-scoped sitemap entry refresh & search ping (rate limited 1 per 10 min per handle).
  */
 export async function handleSeoMeSubmit(req: ExpressReq, res: ExpressRes) {
+  if (!isSafeSameOriginMutation(req)) {
+    return res.status(403).json({ ok: false, error: 'forbidden_origin' });
+  }
   const requested = String(req.body?.username || req.query.u || '').trim() || null;
   const scope = await resolveVerifiedCreatorScope(req, res, requested);
   if (!scope) return;
 
-  const now = Date.now();
-  const nextAllowedAt = userSeoSubmitCooldown.get(scope.username) || 0;
-  if (nextAllowedAt > now) {
-    const retryAfterSec = Math.max(1, Math.ceil((nextAllowedAt - now) / 1000));
-    res.setHeader('Retry-After', String(retryAfterSec));
-    return res.status(429).json({
-      ok: false,
-      error: 'rate_limited',
-      retryAfterSec,
-      nextAllowedAt: new Date(nextAllowedAt).toISOString(),
-      message: `Please wait ${Math.ceil(retryAfterSec / 60)} minute(s) before submitting @${scope.username} again.`,
-    });
-  }
-
   try {
+    const page = await loadPublicPage(scope.username);
+    if (!page) {
+      return res.status(404).json({
+        ok: false,
+        error: 'profile_not_found',
+        message: `Public profile @${scope.username} could not be found. Save your profile first.`,
+      });
+    }
+
+    const decision = evaluateProfileIndexability({
+      username: page.username,
+      status: page.status || 'active',
+      isPublished: page.isPublished !== false,
+      hideFromSearch: page.hideFromSearch,
+    });
+
+    if (!decision.indexable) {
+      return res.status(400).json({
+        ok: false,
+        error: 'profile_not_indexable',
+        reason: decision.reason,
+        message:
+          decision.reason === 'hide_from_search_enabled'
+            ? 'Search indexing is turned off for your profile. Turn on "Allow search engines to index my page" first.'
+            : `Profile is not eligible for search indexing (${decision.reason}).`,
+      });
+    }
+
+    const now = Date.now();
+    const nextAllowedAt = userSeoSubmitCooldown.get(scope.username) || 0;
+    if (nextAllowedAt > now) {
+      const retryAfterSec = Math.max(1, Math.ceil((nextAllowedAt - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
+      return res.status(429).json({
+        ok: false,
+        error: 'rate_limited',
+        retryAfterSec,
+        nextAllowedAt: new Date(nextAllowedAt).toISOString(),
+        message: `Please wait ${Math.ceil(retryAfterSec / 60)} minute(s) before submitting @${scope.username} again.`,
+      });
+    }
+
     const cooldownUntil = now + 10 * 60_000;
     userSeoSubmitCooldown.set(scope.username, cooldownUntil);
     invalidateSitemapCache(`user_submit:${scope.username}`);
-    const canonical = `${getCanonicalSiteOrigin()}/@${encodeURIComponent(scope.username)}`;
-    const pingResult = await notifyIndexNow([canonical], {
-      scope: scope.username,
-      bypassDedup: true,
-    });
+    const origin = getCanonicalSiteOrigin();
+    const canonical = `${origin}/@${encodeURIComponent(scope.username)}`;
+
+    const [, pingResult, sitemapSubmission] = await Promise.all([
+      generateSitemapXml(origin).catch(() => null),
+      notifyIndexNow([canonical], {
+        scope: scope.username,
+        bypassDedup: true,
+      }),
+      submitSitemapsToSearchEngines({ force: false }).catch(() => null),
+    ]);
+
     await appendSeoIntegrationEvent({
       type: 'creator_ping',
       scope: scope.username,
@@ -2800,12 +2878,18 @@ export async function handleSeoMeSubmit(req: ExpressReq, res: ExpressRes) {
       targetUrl: canonical,
       httpStatus: 200,
       outcome: 'success',
-      detail: pingResult.status,
+      detail: redactSecrets(
+        [pingResult.status, pingResult.bingBatchStatus].filter(Boolean).join(' · ')
+      ),
     });
+
     return res.status(200).json({
       ok: true,
       targetUrl: canonical,
+      sitemapUrl: `${origin}/sitemap-profiles.xml`,
       ping: pingResult,
+      sitemapSubmission,
+      cooldownSeconds: 600,
       nextAllowedAt: new Date(cooldownUntil).toISOString(),
     });
   } catch (err: any) {
