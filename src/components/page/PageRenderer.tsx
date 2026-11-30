@@ -1049,7 +1049,7 @@ export const PageRenderer: React.FC<PageRendererProps> = ({
                 <div key={block.id} className="w-full">
                   <EmbedBlock
                     block={normalizedIgBlock}
-                    vibe={vibe}
+                    vibe={effectiveVibe}
                     effectiveRadius={effectiveRadius}
                     embedMode={embedMode}
                     activeEmbedId={activeEmbedId}
@@ -1168,7 +1168,7 @@ export const PageRenderer: React.FC<PageRendererProps> = ({
                 <div key={block.id} className="w-full">
                   <EmbedBlock
                     block={normalizedYtBlock}
-                    vibe={vibe}
+                    vibe={effectiveVibe}
                     effectiveRadius={effectiveRadius}
                     embedMode={embedMode}
                     activeEmbedId={activeEmbedId}

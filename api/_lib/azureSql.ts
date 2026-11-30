@@ -337,6 +337,7 @@ export interface UserRecord {
   profile: any | null;
   blocks: any[];
   blocksInitialized?: boolean;
+  blocksUpdatedAt?: string | null;
   deletedBlockIds?: string[];
   contacts: any[];
   passwords: Record<string, string>;
@@ -1180,6 +1181,7 @@ export async function dbGetProfileByUserId(userId: string, email?: string | null
         let avatarData: string | null = null;
         let integrations: Record<string, any> = {};
         let appearance: Record<string, any> = {};
+        let blocksUpdatedAt: string | null = null;
         try {
           if (row.socials_json) {
             const parsed = JSON.parse(row.socials_json);
@@ -1194,6 +1196,7 @@ export async function dbGetProfileByUserId(userId: string, email?: string | null
               if (parsed.purgeAt) purgeAt = String(parsed.purgeAt);
               if (parsed.createdAt) createdAt = String(parsed.createdAt);
               if (parsed.subscription) subscription = parsed.subscription;
+              if (parsed.blocksUpdatedAt) blocksUpdatedAt = String(parsed.blocksUpdatedAt);
               integrations = (parsed.integrations && typeof parsed.integrations === 'object') ? parsed.integrations : {};
               appearance = (parsed.appearance && typeof parsed.appearance === 'object') ? parsed.appearance : {};
             } else if (parsed && typeof parsed === 'object') {
@@ -1254,6 +1257,7 @@ export async function dbGetProfileByUserId(userId: string, email?: string | null
           layoutSettings: appearance.layoutSettings || null,
           appearance: appearance.appearanceV2 || null,
           isPublished: Boolean(row.is_published),
+          blocksUpdatedAt,
           updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : undefined,
         };
       }
@@ -1356,6 +1360,7 @@ export async function dbSaveProfile(profile: {
   appearance?: any;
   deletedAt?: string | null;
   purgeAt?: string | null;
+  blocksUpdatedAt?: string | null;
   updatedAt?: string;
 }): Promise<{ ok: boolean; error?: string; updatedAt?: string; profile?: any }> {
   const cleanUsername = profile.username.replace(/^@+/, '').toLowerCase().trim();
@@ -1385,6 +1390,7 @@ export async function dbSaveProfile(profile: {
     purgeAt: merged.purgeAt ?? null,
     createdAt: merged.createdAt,
     subscription: merged.subscription,
+    blocksUpdatedAt: merged.blocksUpdatedAt ?? null,
     integrations: {
       googleAnalyticsId: merged.googleAnalyticsId,
       metaPixelId: merged.metaPixelId,
@@ -1515,6 +1521,7 @@ export async function dbGetProfile(username: string): Promise<any | null> {
         let avatarData: string | null = null;
         let integrations: Record<string, any> = {};
         let appearance: Record<string, any> = {};
+        let blocksUpdatedAt: string | null = null;
         try {
           if (row.socials_json) {
             const parsed = JSON.parse(row.socials_json);
@@ -1529,6 +1536,7 @@ export async function dbGetProfile(username: string): Promise<any | null> {
               if (parsed.purgeAt) purgeAt = String(parsed.purgeAt);
               if (parsed.createdAt) createdAt = String(parsed.createdAt);
               if (parsed.subscription) subscription = parsed.subscription;
+              if (parsed.blocksUpdatedAt) blocksUpdatedAt = String(parsed.blocksUpdatedAt);
               integrations = (parsed.integrations && typeof parsed.integrations === 'object') ? parsed.integrations : {};
               appearance = (parsed.appearance && typeof parsed.appearance === 'object') ? parsed.appearance : {};
             } else if (parsed && typeof parsed === 'object') {
@@ -1588,6 +1596,7 @@ export async function dbGetProfile(username: string): Promise<any | null> {
           layoutSettings: appearance.layoutSettings || null,
           appearance: appearance.appearanceV2 || null,
           isPublished: Boolean(row.is_published),
+          blocksUpdatedAt,
           updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : undefined,
         };
       }
@@ -1629,9 +1638,11 @@ export async function dbSaveBlocks(
   username: string,
   blocks: any[],
   userId?: string,
-  primaryEmail?: string | null
-): Promise<{ ok: boolean; error?: string }> {
+  primaryEmail?: string | null,
+  blocksUpdatedAt?: string
+): Promise<{ ok: boolean; error?: string; updatedAt?: string }> {
   const clean = username.replace(/^@+/, '').toLowerCase().trim();
+  const saveTimestamp = blocksUpdatedAt || new Date().toISOString();
 
   if (userId) {
     const isAuthorized = await dbVerifyOwnership(clean, userId, primaryEmail);
@@ -1718,6 +1729,7 @@ export async function dbSaveBlocks(
           if (prevId && !nextIds.has(prevId)) deleted.add(prevId);
         }
         record.blocksInitialized = true;
+        record.blocksUpdatedAt = saveTimestamp;
         record.deletedBlockIds = Array.from(deleted).slice(-500);
         record.blocks = blocks.map((b) => ({
           ...b,
@@ -1725,11 +1737,11 @@ export async function dbSaveBlocks(
           isArchived: Boolean(b.isArchived),
         }));
         if (record.profile) {
-          record.profile = { ...record.profile, updatedAt: new Date().toISOString() };
+          record.profile = { ...record.profile, blocksUpdatedAt: saveTimestamp, updatedAt: saveTimestamp };
         }
         writeUserRecord(clean, record);
       });
-      return { ok: true };
+      return { ok: true, updatedAt: saveTimestamp };
     } catch {
       // Fall through to server store fallback
     }
@@ -1745,6 +1757,7 @@ export async function dbSaveBlocks(
       if (prevId && !nextIds.has(prevId)) deleted.add(prevId);
     }
     record.blocksInitialized = true;
+    record.blocksUpdatedAt = saveTimestamp;
     record.deletedBlockIds = Array.from(deleted).slice(-500);
     record.blocks = blocks.map((b) => ({
       ...b,
@@ -1753,10 +1766,10 @@ export async function dbSaveBlocks(
       isArchived: Boolean(b.isArchived),
     }));
     if (record.profile) {
-      record.profile = { ...record.profile, updatedAt: new Date().toISOString() };
+      record.profile = { ...record.profile, blocksUpdatedAt: saveTimestamp, updatedAt: saveTimestamp };
     }
     writeUserRecord(clean, record);
-    return { ok: true };
+    return { ok: true, updatedAt: saveTimestamp };
   });
 }
 
@@ -1816,13 +1829,15 @@ export async function dbWriteAppearanceState<T>(
 
 export async function dbGetBlockSyncMeta(username: string): Promise<{
   blocksInitialized: boolean;
+  blocksUpdatedAt: string | null;
   deletedBlockIds: Set<string>;
 }> {
   const clean = username.replace(/^@+/, '').toLowerCase().trim();
-  if (!clean) return { blocksInitialized: false, deletedBlockIds: new Set() };
+  if (!clean) return { blocksInitialized: false, blocksUpdatedAt: null, deletedBlockIds: new Set() };
   const record = readUserRecord(clean);
   return {
     blocksInitialized: Boolean(record.blocksInitialized || (record.deletedBlockIds && record.deletedBlockIds.length > 0)),
+    blocksUpdatedAt: record.blocksUpdatedAt || record.profile?.blocksUpdatedAt || null,
     deletedBlockIds: new Set((record.deletedBlockIds || []).map(String)),
   };
 }

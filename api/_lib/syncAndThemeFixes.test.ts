@@ -31,9 +31,13 @@ const {
   resetAppearanceRateLimitForTests,
 } = await import('./appearance-handlers.ts');
 const { adminInspectBilling, adminReconcileBilling } = await import('./billingService.ts');
+const { resolveAuthoritativeBlocks } = await import('./blockSync.ts');
+const { buildProfileSeoPayload } = await import('./seoService.ts');
 const {
   handleGetBlocks,
+  handleGetMe,
   handleGetPublicPage,
+  handleSaveBlocks,
   handleSaveProfile,
   handleSeoAdminModerateBackground,
   handleOAuthStatus,
@@ -567,5 +571,198 @@ describe('Sync, Owner SEO/Billing, and Theme Save/Apply Fixes', () => {
       if (prevId !== undefined) process.env.LINKEDIN_CLIENT_ID = prevId;
       if (prevSecret !== undefined) process.env.LINKEDIN_CLIENT_SECRET = prevSecret;
     }
+  });
+
+  it('persists and returns headerStyle, profile cards, socials, cardLook, and SEO fields identically across /api/blocks, /api/me, /api/public-page, and SSR payload', async () => {
+    const proHeaders = { 'x-user-id': 'user-sync-1', 'x-user-email': 'sync@example.com' };
+
+    const profRes = createMockRes();
+    await handleSaveProfile(
+      makeReq({
+        headers: proHeaders,
+        body: {
+          username: 'synccreator',
+          userId: 'user-sync-1',
+          socials: { github: 'https://github.com/octocat', x: 'https://x.com/octocat' },
+          socialsPosition: 'bottom',
+          layoutSettings: {
+            avatarShape: 'rounded-sq',
+            headerAlign: 'left',
+            buttonStyle: 'glass',
+            linkSpacing: 'relaxed',
+            pageWidth: 'wide',
+            cardLook: 'brand',
+          },
+          customSeoTitle: 'Sync Creator Official Links',
+          customSeoDescription: 'All verified profiles, music, and projects in one place.',
+        },
+      }),
+      profRes
+    );
+    assert.equal(profRes.state.statusCode, 200);
+
+    const headerStyle = {
+      placement: 'top' as const,
+      align: 'left' as const,
+      font: 'playfair',
+      size: 'lg' as const,
+      bold: true,
+      underline: true,
+      uppercase: true,
+    };
+
+    const blocksPayload = [
+      {
+        id: 'hdr-top-1',
+        kind: 'header',
+        title: 'Featured Work',
+        layout: 'classic',
+        headerStyle,
+      },
+      {
+        id: 'gh-card-1',
+        kind: 'embed',
+        title: 'octocat GitHub',
+        url: 'https://github.com/octocat',
+        embedProvider: 'github',
+        embedMeta: {
+          provider: 'github',
+          subtype: 'profile',
+          title: 'The Octocat',
+          handle: '@octocat',
+          lookStyle: 'glass',
+          accentMode: 'brand',
+          displayAs: 'card',
+        },
+      },
+      {
+        id: 'x-card-1',
+        kind: 'embed',
+        title: 'octocat X',
+        url: 'https://x.com/octocat',
+        embedProvider: 'x',
+        embedMeta: {
+          provider: 'x',
+          subtype: 'profile',
+          title: 'Octocat on X',
+          handle: '@octocat',
+          lookStyle: 'profile_card',
+          accentMode: 'page',
+          displayAs: 'card',
+        },
+      },
+    ];
+
+    const saveBlocksRes = createMockRes();
+    await handleSaveBlocks(
+      makeReq({
+        headers: proHeaders,
+        body: {
+          username: 'synccreator',
+          userId: 'user-sync-1',
+          blocks: blocksPayload,
+        },
+      }),
+      saveBlocksRes
+    );
+    assert.equal(saveBlocksRes.state.statusCode, 200);
+    assert.equal(saveBlocksRes.state.body.ok, true);
+    assert.ok(saveBlocksRes.state.body.updatedAt);
+
+    const syncMeta = await dbGetBlockSyncMeta('synccreator');
+    assert.equal(syncMeta.blocksInitialized, true);
+    assert.equal(syncMeta.blocksUpdatedAt, saveBlocksRes.state.body.updatedAt);
+
+    const getBlocksRes = createMockRes();
+    await handleGetBlocks(makeReq({ query: { username: 'synccreator' } }), getBlocksRes);
+    assert.equal(getBlocksRes.state.statusCode, 200);
+    assert.deepEqual(getBlocksRes.state.body[0].headerStyle, headerStyle);
+    assert.equal(getBlocksRes.state.body[1].embedMeta.lookStyle, 'glass');
+    assert.equal(getBlocksRes.state.body[2].embedMeta.lookStyle, 'profile_card');
+
+    const getMeRes = createMockRes();
+    await handleGetMe(makeReq({ query: { userId: 'user-sync-1' } }), getMeRes);
+    assert.equal(getMeRes.state.statusCode, 200);
+    assert.equal(getMeRes.state.body.profile.socialsPosition, 'bottom');
+    assert.equal(getMeRes.state.body.profile.layoutSettings.cardLook, 'brand');
+    assert.equal(getMeRes.state.body.profile.customSeoTitle, 'Sync Creator Official Links');
+    assert.deepEqual(getMeRes.state.body.blocks[0].headerStyle, headerStyle);
+
+    const pubRes = createMockRes();
+    await handleGetPublicPage(makeReq({ query: { u: 'synccreator', _t: '1' } }), pubRes);
+    assert.equal(pubRes.state.statusCode, 200);
+    assert.equal(pubRes.state.body.profile.socialsPosition, 'bottom');
+    assert.equal(pubRes.state.body.profile.layoutSettings.cardLook, 'brand');
+    assert.equal(pubRes.state.body.profile.customSeoTitle, 'Sync Creator Official Links');
+    assert.equal(pubRes.state.body.links.length, 3);
+    assert.deepEqual(pubRes.state.body.links[0].headerStyle, headerStyle);
+    assert.equal(pubRes.state.body.links[1].embedMeta.lookStyle, 'glass');
+    assert.equal(pubRes.state.body.links[2].embedMeta.lookStyle, 'profile_card');
+
+    const serverPage = await loadPublicPage('synccreator');
+    assert.ok(serverPage);
+    const seoPayload = await buildProfileSeoPayload('https://iveo.site', serverPage!);
+    assert.ok(seoPayload.headTags.includes('Sync Creator Official Links'));
+    const bootstrapMatch = seoPayload.headTags.match(/<script id="iveo-ssr-bootstrap" type="application\/json">([\s\S]*?)<\/script>/);
+    assert.ok(bootstrapMatch && bootstrapMatch[1]);
+    const bootstrapJson = JSON.parse(bootstrapMatch[1]);
+    assert.equal(bootstrapJson.profile.socialsPosition, 'bottom');
+    assert.equal(bootstrapJson.profile.layoutSettings.cardLook, 'brand');
+    assert.deepEqual(bootstrapJson.links[0].headerStyle, headerStyle);
+    assert.equal(bootstrapJson.links[1].embedMeta.lookStyle, 'glass');
+    assert.equal(bootstrapJson.links[2].embedMeta.lookStyle, 'profile_card');
+  });
+
+  it('resolveAuthoritativeBlocks syncs newer Firebase blocks and intentional empty [] even if local profile was updated later', async () => {
+    const t1 = '2026-06-01T10:00:00.000Z';
+    const t2ProfileEdit = '2026-06-01T10:05:00.000Z';
+    const t3RemoteBlocks = '2026-06-01T10:02:00.000Z';
+    const t4RemoteEmpty = '2026-06-01T10:06:00.000Z';
+
+    await dbSaveBlocks(
+      'synccreator',
+      [{ id: 'local-1', kind: 'link', title: 'Old Local Link', url: 'https://iveo.site' }],
+      'user-sync-1',
+      'sync@example.com',
+      t1
+    );
+    await dbSaveProfile({
+      userId: 'user-sync-1',
+      username: 'synccreator',
+      bio: 'Later profile bio edit',
+      updatedAt: t2ProfileEdit,
+    });
+
+    // t3 > t1 (even though t3 < t2ProfileEdit): remote Firebase block edit must still win!
+    const syncedUpdate = await resolveAuthoritativeBlocks({
+      username: 'synccreator',
+      fetchFbProfile: async () => ({
+        username: 'synccreator',
+        userId: 'user-sync-1',
+        blocksInitialized: true,
+        blocksUpdatedAt: t3RemoteBlocks,
+        updatedAt: t3RemoteBlocks,
+      }),
+      fetchFbBlocks: async () => [
+        { id: 'remote-2', kind: 'header', title: 'Remote Header', headerStyle: { placement: 'top', align: 'right', bold: true, underline: true } },
+      ],
+    });
+    assert.equal(syncedUpdate.length, 1);
+    assert.equal(syncedUpdate[0].id, 'remote-2');
+    assert.equal(syncedUpdate[0].headerStyle.align, 'right');
+
+    // Intentional delete-all on another instance (t4 > t3, empty array with blocksInitialized=true)
+    const syncedEmpty = await resolveAuthoritativeBlocks({
+      username: 'synccreator',
+      fetchFbProfile: async () => ({
+        username: 'synccreator',
+        userId: 'user-sync-1',
+        blocksInitialized: true,
+        blocksUpdatedAt: t4RemoteEmpty,
+        updatedAt: t4RemoteEmpty,
+      }),
+      fetchFbBlocks: async () => [],
+    });
+    assert.deepEqual(syncedEmpty, []);
   });
 });

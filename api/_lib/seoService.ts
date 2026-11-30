@@ -1,4 +1,5 @@
-import { dbGetBlocks, dbListAllProfiles } from './azureSql.ts';
+import { dbListAllProfiles } from './azureSql.ts';
+import { resolveAuthoritativeBlocks } from './blockSync.ts';
 import { getBingSiteVerification, getCanonicalSiteOrigin, getGoogleSiteVerification } from './env.ts';
 import { firebaseGetAllProfiles } from './firebaseServer.ts';
 import { escapeHtml, safeJsonLd, truncate } from './html.ts';
@@ -422,7 +423,7 @@ export async function buildProfileSeoPayload(
 
   const ogImg = ogImageAddress(requestOrigin, page.username, pageVersion);
 
-  const blocks = await dbGetBlocks(page.username).catch(() => []);
+  const blocks = await resolveAuthoritativeBlocks({ username: page.username, profile: page }).catch(() => []);
   const now = new Date();
   const activePublicBlocks = (blocks || []).filter((b: any) => {
     if (!b || b.isActive === false || b.isArchived) return false;

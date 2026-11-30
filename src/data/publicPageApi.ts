@@ -117,6 +117,7 @@ export async function fetchPublicPage(username: string): Promise<PublicPageData 
             location: b.location || null,
             download: b.download || null,
             bluesky: b.bluesky || null,
+            headerStyle: b.headerStyle || null,
           })),
         };
 

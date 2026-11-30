@@ -516,6 +516,9 @@ export async function firebaseSaveProfile(
       ...(profileData.blocksInitialized !== undefined || existingData.blocksInitialized !== undefined
         ? { blocksInitialized: Boolean(profileData.blocksInitialized ?? existingData.blocksInitialized) }
         : {}),
+      ...(profileData.blocksUpdatedAt !== undefined || existingData.blocksUpdatedAt !== undefined
+        ? { blocksUpdatedAt: profileData.blocksUpdatedAt ?? existingData.blocksUpdatedAt ?? null }
+        : {}),
       deletedAt:
         profileData.deletedAt !== undefined
           ? profileData.deletedAt ?? null
@@ -601,14 +604,15 @@ export async function firebaseSaveProfile(
 export async function firebaseSaveBlocks(
   username: string,
   blocks: any[],
-  userId?: string
+  userId?: string,
+  updatedAtIso?: string
 ): Promise<void> {
   if (!username || !Array.isArray(blocks)) return;
   await runWriteHook('saveBlocks');
   if (!serverDb) return;
   const clean = clampRequiredString(username.replace(/^@+/, '').toLowerCase().trim(), 64, 'owner');
   const effectiveUserId = clampRequiredString(userId || 'owner', 128, 'owner');
-  const nowIso = new Date().toISOString();
+  const nowIso = updatedAtIso || new Date().toISOString();
 
   try {
     const keepIds = new Set<string>();

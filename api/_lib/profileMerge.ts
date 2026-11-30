@@ -34,6 +34,7 @@ export interface ProfileSaveInput {
   appearance?: any;
   deletedAt?: string | null;
   purgeAt?: string | null;
+  blocksUpdatedAt?: string | null;
   updatedAt?: string | null;
 }
 
@@ -71,6 +72,7 @@ export interface MergedProfileSave {
   appearance: any;
   deletedAt: string | null;
   purgeAt: string | null;
+  blocksUpdatedAt: string | null;
   updatedAt: string;
 }
 
@@ -319,6 +321,10 @@ export function mergeProfileForSave(
         : (prev.appearance ?? null),
     deletedAt,
     purgeAt,
+    blocksUpdatedAt:
+      incoming.blocksUpdatedAt !== undefined
+        ? incoming.blocksUpdatedAt
+        : (prev.blocksUpdatedAt ?? null),
     updatedAt: incoming.updatedAt || new Date().toISOString(),
   };
 }

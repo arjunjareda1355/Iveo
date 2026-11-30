@@ -11,7 +11,6 @@ import {
   dbGetProfile,
   dbSaveBlocks,
   dbGetBlocks,
-  dbGetBlockSyncMeta,
   dbSaveContact,
   dbGetContacts,
   dbDeleteContact,
@@ -48,6 +47,7 @@ import {
   parseBackgroundConfig,
 } from '../../src/lib/preferences.ts';
 import { isAllowedAvatarHost, loadPublicPage } from './publicPage.ts';
+import { resolveAuthoritativeBlocks } from './blockSync.ts';
 import { isDeletedPurgeExpired, selectFresherProfile } from './profileMerge.ts';
 import { RESERVED, isPrivilegedEmailServer } from './usernames.ts';
 import { getCanonicalSiteOrigin, getSiteOrigin } from './env.ts';
@@ -405,42 +405,13 @@ export async function handleGetPublicPage(req: ExpressReq, res: ExpressRes) {
       dbSaveProfile({ ...profile, username: clean }).catch(() => {});
     }
 
-    let allBlocks = dbBlocksInitial;
-    const syncMeta = await dbGetBlockSyncMeta(clean).catch(() => ({
-      blocksInitialized: false,
-      deletedBlockIds: new Set<string>(),
-    }));
-    const firebaseBlocksNewer = Boolean(
-      fbProf?.blocksUpdatedAt &&
-      (!profile.updatedAt || fbProf.blocksUpdatedAt > profile.updatedAt)
-    );
-    const shouldTryFirebaseBlocks =
-      cameFromFirebase ||
-      firebaseBlocksNewer ||
-      (!syncMeta.blocksInitialized && (!allBlocks || allBlocks.length === 0));
-    if (shouldTryFirebaseBlocks) {
-      const fbBlocks = await withTimeout(firebaseGetBlocks(clean, profile.userId), [] as any[]);
-      const trustFirebaseList = cameFromFirebase || firebaseBlocksNewer;
-      const filteredFb = (fbBlocks || []).filter(
-        (b) => trustFirebaseList || !syncMeta.deletedBlockIds.has(String(b?.id || ''))
-      );
-      if (
-        trustFirebaseList &&
-        (filteredFb.length > 0 || (fbProf?.blocksInitialized && (!dbBlocksInitial || dbBlocksInitial.length === 0 || firebaseBlocksNewer)))
-      ) {
-        allBlocks = filteredFb;
-        dbSaveBlocks(clean, filteredFb, profile.userId, profile.primaryEmail).catch(() => {});
-      } else if (filteredFb.length > 0 && (!allBlocks || allBlocks.length === 0)) {
-        allBlocks = filteredFb;
-        if (!dbBlocksInitial || dbBlocksInitial.length === 0) {
-          dbSaveBlocks(clean, filteredFb, profile.userId, profile.primaryEmail).catch(() => {});
-        }
-      }
-    }
-    const protectedIdsSet = new Set(await dbGetProtectedLinkIds(clean).catch(() => []));
-    allBlocks = allBlocks.map((b) =>
-      protectedIdsSet.has(String(b.id)) && !b.isProtected ? { ...b, isProtected: true } : b
-    );
+    let allBlocks = await resolveAuthoritativeBlocks({
+      username: clean,
+      initialBlocks: dbBlocksInitial,
+      profile,
+      fbProf,
+      cameFromFirebase,
+    });
     const now = new Date();
 
     // Map public blocks (strip URLs from protected links until unlocked)
@@ -478,6 +449,7 @@ export async function handleGetPublicPage(req: ExpressReq, res: ExpressRes) {
         location: b.location || null,
         download: b.download || null,
         bluesky: b.bluesky || null,
+        headerStyle: b.headerStyle || null,
       }));
 
     const resolvedPlan = resolveEffectivePlan({
@@ -731,20 +703,13 @@ export async function handleGetMe(req: ExpressReq, res: ExpressRes) {
       isVerified: resolvedPlan.isPro,
     };
 
-    let blocks = await dbGetBlocks(profile.username);
-    const syncMeta = await dbGetBlockSyncMeta(profile.username).catch(() => ({
-      blocksInitialized: false,
-      deletedBlockIds: new Set<string>(),
-    }));
-    if (!syncMeta.blocksInitialized && (cameFromFirebase || !blocks || blocks.length === 0)) {
-      const fbBlocks = await withTimeout(firebaseGetBlocks(profile.username, profile.userId), [] as any[]);
-      const filteredFb = (fbBlocks || []).filter(
-        (b) => !syncMeta.deletedBlockIds.has(String(b?.id || ''))
-      );
-      if (filteredFb.length > 0 && (!blocks || blocks.length === 0 || cameFromFirebase)) {
-        blocks = filteredFb;
-      }
-    }
+    const blocks = await resolveAuthoritativeBlocks({
+      username: profile.username,
+      initialBlocks: await dbGetBlocks(profile.username).catch(() => []),
+      profile,
+      fbProf,
+      cameFromFirebase,
+    });
 
     res.setHeader('Cache-Control', 'no-store, max-age=0, must-revalidate');
     return res.status(200).json({
@@ -1142,25 +1107,7 @@ export async function handleGetBlocks(req: ExpressReq, res: ExpressRes) {
   }
 
   try {
-    let blocks = await dbGetBlocks(username);
-    const syncMeta = await dbGetBlockSyncMeta(username).catch(() => ({
-      blocksInitialized: false,
-      deletedBlockIds: new Set<string>(),
-    }));
-    if (!syncMeta.blocksInitialized && (!blocks || blocks.length === 0)) {
-      const fbBlocks = await withTimeout(firebaseGetBlocks(username), [] as any[]);
-      const filteredFb = (fbBlocks || []).filter(
-        (b) => !syncMeta.deletedBlockIds.has(String(b?.id || ''))
-      );
-      if (filteredFb.length > 0) {
-        blocks = filteredFb;
-        dbSaveBlocks(username, filteredFb).catch(() => {});
-      }
-    }
-    const protectedSet = new Set(await dbGetProtectedLinkIds(username).catch(() => []));
-    const synced = blocks.map((b) =>
-      protectedSet.has(String(b.id)) && !b.isProtected ? { ...b, isProtected: true } : b
-    );
+    const synced = await resolveAuthoritativeBlocks({ username });
     return res.status(200).json(synced);
   } catch (err: any) {
     return res.status(500).json({ error: 'fetch_failed', message: err?.message });
@@ -1214,8 +1161,9 @@ export async function handleSaveBlocks(req: ExpressReq, res: ExpressRes) {
   try {
     const prevBlocks = await dbGetBlocks(username).catch(() => []);
     const prevBannerUrls = Array.from(collectReferencedCardBannerUrls(prevBlocks));
+    const savedAt = new Date().toISOString();
 
-    const result = await dbSaveBlocks(username, sanitizedBlocks, userId || undefined, primaryEmail);
+    const result = await dbSaveBlocks(username, sanitizedBlocks, userId || undefined, primaryEmail, savedAt);
     if (result && !result.ok) {
       if (result.error === 'unauthorized') {
         return res.status(403).json({ error: 'unauthorized', message: 'You are not authorized to edit this page.' });
@@ -1223,7 +1171,7 @@ export async function handleSaveBlocks(req: ExpressReq, res: ExpressRes) {
       return res.status(400).json({ error: result.error });
     }
     try {
-      await awaitFirebaseWrite(firebaseSaveBlocks(username, sanitizedBlocks, userId || undefined), 'saveBlocks');
+      await awaitFirebaseWrite(firebaseSaveBlocks(username, sanitizedBlocks, userId || undefined, savedAt), 'saveBlocks');
     } catch (fbErr) {
       await dbSaveBlocks(username, prevBlocks, userId || undefined, primaryEmail).catch(() => {});
       throw fbErr;
@@ -1238,8 +1186,7 @@ export async function handleSaveBlocks(req: ExpressReq, res: ExpressRes) {
     const authoritativeBlocks = sanitizedBlocks.map((b: any) =>
       protectedSet.has(String(b?.id || '')) && !b?.isProtected ? { ...b, isProtected: true } : b
     );
-    const updatedAt = new Date().toISOString();
-    return res.status(200).json({ ok: true, blocks: authoritativeBlocks, updatedAt });
+    return res.status(200).json({ ok: true, blocks: authoritativeBlocks, updatedAt: savedAt });
   } catch (err: any) {
     return sendMutationError(res, err, 'save_failed');
   }
