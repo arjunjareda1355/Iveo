@@ -53,12 +53,14 @@ export function safeRedirectPath(input: string | null | undefined): string | nul
   }
 
   // Must not point at an auth or callback route to avoid infinite redirect loops
+  const lowerPath = pathPart.toLowerCase();
   if (
-    pathPart === '/login' ||
-    pathPart.startsWith('/login/') ||
-    pathPart === '/signup' ||
-    pathPart.startsWith('/signup/') ||
-    pathPart === '/sso-callback'
+    lowerPath === '/login' ||
+    lowerPath.startsWith('/login/') ||
+    lowerPath === '/signup' ||
+    lowerPath.startsWith('/signup/') ||
+    lowerPath === '/sso-callback' ||
+    lowerPath.startsWith('/sso-callback/')
   ) {
     return null;
   }

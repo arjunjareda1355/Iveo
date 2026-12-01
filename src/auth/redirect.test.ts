@@ -31,8 +31,11 @@ test('safeRedirectPath: rejects external URLs, schemes, backslashes and auth rou
   assert.equal(safeRedirectPath('http://evil.com/dashboard'), null);
   assert.equal(safeRedirectPath('/\\evil.com'), null);
   assert.equal(safeRedirectPath('/login'), null);
+  assert.equal(safeRedirectPath('/Login'), null);
   assert.equal(safeRedirectPath('/signup'), null);
+  assert.equal(safeRedirectPath('/SignUp'), null);
   assert.equal(safeRedirectPath('/sso-callback'), null);
+  assert.equal(safeRedirectPath('/sso-callback/'), null);
   assert.equal(safeRedirectPath('/login/step'), null);
   assert.equal(safeRedirectPath('/signup/continue'), null);
   assert.equal(safeRedirectPath('javascript:alert(1)'), null);

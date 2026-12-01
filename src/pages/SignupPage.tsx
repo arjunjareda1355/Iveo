@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { SignUp } from '@clerk/react';
-import { Link as LinkIcon } from 'lucide-react';
+import { Check, Link as LinkIcon } from 'lucide-react';
 import { AuthLayout, AuthSkeletonCard } from '../auth/AuthLayout';
 import { GuestOnly } from '../auth/guards';
 import { normalizeUsername, validateUsername } from '../lib/username-rules';
@@ -49,14 +49,16 @@ export const SignupPage: React.FC = () => {
   }, [searchParams]);
 
   const contextElement = claim ? (
-    <div className="flex flex-col items-center gap-1.5 select-none">
-      <div className="inline-flex h-9 items-center gap-2 rounded-full bg-surface border border-border px-3.5 text-[14px] shadow-xs">
-        <LinkIcon size={14} strokeWidth={1.5} className="text-subtle" />
-        <span className="text-muted">{copy.auth.claimPillPrefix}</span>
-        <span className="font-mono font-medium text-ink">iveo.site/@{claim}</span>
+    <div className="rounded-[10px] bg-surface border border-border px-3.5 py-2.5 flex items-center justify-between gap-3">
+      <div className="flex items-center gap-2 min-w-0">
+        <LinkIcon size={14} strokeWidth={1.75} className="text-muted shrink-0" />
+        <span className="font-mono text-[14px] font-medium text-ink truncate">
+          iveo.site/@{claim}
+        </span>
       </div>
-      <span className="text-[13px] text-muted text-center">
-        {copy.auth.claimPillHelper}
+      <span className="inline-flex items-center gap-1 text-[12px] font-medium text-[#047857] shrink-0 whitespace-nowrap">
+        <Check size={13} strokeWidth={2.25} />
+        <span>Available</span>
       </span>
     </div>
   ) : undefined;
@@ -65,6 +67,8 @@ export const SignupPage: React.FC = () => {
     <GuestOnly>
       <AuthLayout
         title={copy.auth.signupTitle}
+        mode="signup"
+        previewHandle={claim}
         contextElement={contextElement}
       >
         <SignUp

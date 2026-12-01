@@ -166,24 +166,20 @@ h1[tabindex="-1"]:focus-visible {
   }
 }
 
-/* Clerk social login buttons: keep provider icons only without visible app names */
-.cl-socialButtonsBlockButtonText,
-.cl-socialButtonsBlockButtonText__google,
-.cl-socialButtonsBlockButtonText__discord,
-.cl-socialButtonsBlockButtonText__twitter,
-.cl-socialButtonsBlockButtonText__x,
-.cl-socialButtonsBlockButtonText__apple,
-.cl-socialButtonsBlockButtonText__github,
-.cl-socialButtonsProviderIcon + span {
-  position: absolute !important;
-  width: 1px !important;
-  height: 1px !important;
-  padding: 0 !important;
-  margin: -1px !important;
-  overflow: hidden !important;
-  clip: rect(0, 0, 0, 0) !important;
-  white-space: nowrap !important;
-  border: 0 !important;
+/* Native flush integration for Clerk authentication surfaces */
+.iveo-auth-mount .cl-rootBox,
+.iveo-auth-mount .cl-cardBox,
+.iveo-auth-mount .cl-card {
+  width: 100%;
+  max-width: 100%;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+}
+
+.iveo-auth-mount .cl-footerPages {
+  display: none;
 }
 
 /* Visually hidden SSR crawlable content inside #root until React mounts */

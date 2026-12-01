@@ -3,25 +3,28 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { Logo } from '../components/ui/Logo';
 import { KEY_ERROR_IS_SECRET } from '../lib/env';
+import { copy } from '../content/copy';
 
 export const SetupMissingKey: React.FC = () => {
   return (
-    <div className="min-h-screen bg-bg flex flex-col justify-between py-6 px-4 sm:px-6">
+    <div className="min-h-screen bg-bg text-ink flex flex-col justify-between">
       {/* Top bar */}
-      <header className="w-full max-w-[1120px] mx-auto h-16 flex items-center justify-between">
-        <Logo tone="light" size="md" />
-        <Link
-          to="/"
-          className="inline-flex items-center gap-1.5 text-[14px] font-medium text-ink hover:text-ink-2 py-2 px-3 rounded-[10px] hover:bg-surface-2 transition-colors duration-120 focus-visible:outline-2 focus-visible:outline-ink"
-        >
-          <ArrowLeft size={16} strokeWidth={1.5} />
-          <span>Back to home</span>
-        </Link>
+      <header className="w-full border-b border-border/70 bg-bg/90 backdrop-blur-md">
+        <div className="w-full max-w-[1160px] mx-auto h-16 px-4 sm:px-6 flex items-center justify-between">
+          <Logo tone="light" size="md" />
+          <Link
+            to="/"
+            className="inline-flex items-center gap-1.5 h-9 px-3 text-[14px] font-medium text-ink hover:text-ink-2 rounded-[10px] hover:bg-surface-2 transition-colors duration-120 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-ink"
+          >
+            <ArrowLeft size={15} strokeWidth={1.75} />
+            <span>Back to home</span>
+          </Link>
+        </div>
       </header>
 
       {/* Main card */}
-      <main className="w-full max-w-[440px] mx-auto my-auto py-8">
-        <div className="bg-surface border border-border rounded-[14px] p-6 sm:p-8 shadow-[0_1px_2px_rgba(10,10,10,0.04)]">
+      <main className="w-full max-w-[440px] mx-auto my-auto py-8 px-4 sm:px-0">
+        <div className="bg-surface border border-border rounded-[16px] p-6 sm:p-8 shadow-[0_1px_2px_rgba(10,10,10,0.04)]">
           <h1 className="text-[24px] font-medium text-ink leading-tight tracking-[-0.02em]">
             Add your Clerk key
           </h1>
@@ -57,33 +60,27 @@ export const SetupMissingKey: React.FC = () => {
             Never use the secret key (sk_...) in this app.
           </p>
         </div>
-
-        {/* Footer lines */}
-        <div className="mt-6 text-center text-[13px] text-muted space-y-1">
-          <p>
-            By continuing, you agree to our{' '}
-            <Link to="/terms" className="text-ink underline underline-offset-[3px]">
-              Terms
-            </Link>{' '}
-            and{' '}
-            <Link to="/privacy" className="text-ink underline underline-offset-[3px]">
-              Privacy Policy
-            </Link>
-            .
-          </p>
-          <p>
-            Need help? Email{' '}
-            <a
-              href="mailto:help@iveo.site"
-              className="text-ink underline underline-offset-[3px]"
-            >
-              help@iveo.site
-            </a>
-          </p>
-        </div>
       </main>
 
-      <div className="h-6" aria-hidden="true" />
+      <footer className="w-full border-t border-border/70 py-5 px-4 sm:px-6">
+        <div className="max-w-[1160px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-[13px] text-muted">
+          <span>{copy.brand.copyright}</span>
+          <div className="flex items-center gap-5">
+            <Link to="/terms" className="hover:text-ink transition-colors">
+              Terms
+            </Link>
+            <Link to="/privacy" className="hover:text-ink transition-colors">
+              Privacy
+            </Link>
+            <a
+              href={`mailto:${copy.brand.supportEmail}`}
+              className="hover:text-ink transition-colors"
+            >
+              {copy.brand.supportEmail}
+            </a>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 };

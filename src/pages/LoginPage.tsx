@@ -15,7 +15,7 @@ export const LoginPage: React.FC = () => {
 
   return (
     <GuestOnly>
-      <AuthLayout title={copy.auth.loginTitle}>
+      <AuthLayout title={copy.auth.loginTitle} mode="login">
         <SignIn
           routing="path"
           path="/login"
