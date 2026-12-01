@@ -18,10 +18,12 @@ import {
 const PRIVATE_ROUTE_LABELS: Record<string, string> = {
   login: 'Log in',
   signup: 'Create your account',
+  'sso-callback': 'Signing in',
   dashboard: 'Dashboard',
   onboarding: 'Welcome',
   account: 'Account',
   admin: 'Admin',
+  seo: 'SEO Admin',
 };
 
 const PUBLIC_INFO_META: Record<string, { title: string; description: string }> = {

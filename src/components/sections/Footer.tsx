@@ -101,12 +101,12 @@ export const Footer: React.FC = () => {
                 </a>
               </li>
               <li>
-                <a
-                  href="https://discover.iveo.site/"
+                <Link
+                  to="/discover"
                   className="text-ink-2 hover:text-ink hover:underline underline-offset-[3px] focus-visible:outline-2 focus-visible:outline-ink"
                 >
                   Discover creators
-                </a>
+                </Link>
               </li>
               <li>
                 <a

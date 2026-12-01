@@ -1,5 +1,6 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
+import { lazyWithRetry } from '../lib/lazyWithRetry';
 import {
   Eye,
   Share2,
@@ -56,17 +57,17 @@ const loadTypographyScreen = () =>
 const loadLayoutScreen = () =>
   import('../components/appearance/LayoutScreen').then((m) => ({ default: m.LayoutScreen }));
 
-const ProfilesTab = lazy(loadProfilesTab);
-const SettingsTab = lazy(loadSettingsTab);
-const AnalyticsTab = lazy(loadAnalyticsTab);
-const ContactsTab = lazy(loadContactsTab);
-const ShareDialog = lazy(loadShareDialog);
-const AppearanceHome = lazy(loadAppearanceHome);
-const VibeScreen = lazy(loadVibeScreen);
-const BackgroundScreen = lazy(loadBackgroundScreen);
-const ButtonsScreen = lazy(loadButtonsScreen);
-const TypographyScreen = lazy(loadTypographyScreen);
-const LayoutScreen = lazy(loadLayoutScreen);
+const ProfilesTab = lazyWithRetry(loadProfilesTab, 'DashboardProfilesTab');
+const SettingsTab = lazyWithRetry(loadSettingsTab, 'DashboardSettingsTab');
+const AnalyticsTab = lazyWithRetry(loadAnalyticsTab, 'DashboardAnalyticsTab');
+const ContactsTab = lazyWithRetry(loadContactsTab, 'DashboardContactsTab');
+const ShareDialog = lazyWithRetry(loadShareDialog, 'DashboardShareDialog');
+const AppearanceHome = lazyWithRetry(loadAppearanceHome, 'DashboardAppearanceHome');
+const VibeScreen = lazyWithRetry(loadVibeScreen, 'DashboardVibeScreen');
+const BackgroundScreen = lazyWithRetry(loadBackgroundScreen, 'DashboardBackgroundScreen');
+const ButtonsScreen = lazyWithRetry(loadButtonsScreen, 'DashboardButtonsScreen');
+const TypographyScreen = lazyWithRetry(loadTypographyScreen, 'DashboardTypographyScreen');
+const LayoutScreen = lazyWithRetry(loadLayoutScreen, 'DashboardLayoutScreen');
 
 const TabChunkFallback: React.FC = () => (
   <div className="py-12 flex items-center justify-center" aria-busy="true">

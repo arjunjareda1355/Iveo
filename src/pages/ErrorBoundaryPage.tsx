@@ -1,28 +1,43 @@
 import React from 'react';
+import { useInRouterContext, useLocation } from 'react-router-dom';
 import { Button } from '../components/ui/Button';
 import { Logo } from '../components/ui/Logo';
 import { copy } from '../content/copy';
+import { attemptChunkReloadOnce, isChunkLoadError } from '../lib/lazyWithRetry';
 
-interface Props {
+interface InnerProps {
   children: React.ReactNode;
+  resetKey?: string;
 }
 
 interface State {
   hasError: boolean;
+  isChunkError: boolean;
 }
 
-export class ErrorBoundaryPage extends React.Component<Props, State> {
-  constructor(props: Props) {
+class ErrorBoundaryInner extends React.Component<InnerProps, State> {
+  constructor(props: InnerProps) {
     super(props);
-    this.state = { hasError: false };
+    this.state = { hasError: false, isChunkError: false };
   }
 
-  static getDerivedStateFromError(): State {
-    return { hasError: true };
+  static getDerivedStateFromError(error: Error): State {
+    return {
+      hasError: true,
+      isChunkError: isChunkLoadError(error),
+    };
   }
 
-  componentDidCatch(_error: Error, _errorInfo: React.ErrorInfo) {
-    // Log nothing sensitive
+  componentDidCatch(error: Error, _errorInfo: React.ErrorInfo) {
+    if (isChunkLoadError(error)) {
+      attemptChunkReloadOnce('boundary');
+    }
+  }
+
+  componentDidUpdate(prevProps: InnerProps) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, isChunkError: false });
+    }
   }
 
   render() {
@@ -33,7 +48,9 @@ export class ErrorBoundaryPage extends React.Component<Props, State> {
             <Logo tone="light" size="lg" />
 
             <h1 className="mt-6 text-[24px] font-semibold text-ink leading-tight">
-              {copy.errors.boundaryHeading}
+              {this.state.isChunkError
+                ? 'A newer version of iveo is ready'
+                : copy.errors.boundaryHeading}
             </h1>
 
             <p className="mt-3 text-[15px] text-muted leading-relaxed">
@@ -47,7 +64,7 @@ export class ErrorBoundaryPage extends React.Component<Props, State> {
               .
             </p>
 
-            <div className="mt-8 w-full flex flex-col gap-3">
+            <div className="mt-8 w-full flex flex-col gap-2.5">
               <Button
                 variant="primary"
                 size="md"
@@ -55,6 +72,14 @@ export class ErrorBoundaryPage extends React.Component<Props, State> {
                 onClick={() => window.location.reload()}
               >
                 {copy.errors.reload}
+              </Button>
+              <Button
+                variant="secondary"
+                size="md"
+                fullWidth
+                onClick={() => window.location.assign('/')}
+              >
+                Back to home
               </Button>
             </div>
           </div>
@@ -65,3 +90,17 @@ export class ErrorBoundaryPage extends React.Component<Props, State> {
     return this.props.children;
   }
 }
+
+const RouterResetErrorBoundary: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { pathname, search } = useLocation();
+  return <ErrorBoundaryInner resetKey={`${pathname}${search}`}>{children}</ErrorBoundaryInner>;
+};
+
+export const ErrorBoundaryPage: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return <RouterResetErrorBoundary>{children}</RouterResetErrorBoundary>;
+  }
+  return <ErrorBoundaryInner>{children}</ErrorBoundaryInner>;
+};
+

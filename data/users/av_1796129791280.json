@@ -1,7 +1,7 @@
 {
   "profile": {
-    "userId": "user_avatar_ana_1796127753815",
-    "username": "av_1796127753815",
+    "userId": "user_avatar_ana_1796129791280",
+    "username": "av_1796129791280",
     "displayName": "Analytics Tester",
     "bio": "",
     "avatarUrl": "https://api.dicebear.com/9.x/notionists/svg?seed=Felix",
@@ -14,7 +14,7 @@
     "socialsPosition": "top",
     "primaryEmail": null,
     "plan": "pro",
-    "createdAt": "2026-12-01T12:22:33.815Z",
+    "createdAt": "2026-12-01T12:56:31.281Z",
     "subscription": null,
     "status": "active",
     "isPublished": true,
@@ -33,8 +33,8 @@
     "appearance": null,
     "deletedAt": null,
     "purgeAt": null,
-    "blocksUpdatedAt": "2026-12-01T12:22:33.817Z",
-    "updatedAt": "2026-12-01T12:22:33.817Z"
+    "blocksUpdatedAt": "2026-12-01T12:56:31.282Z",
+    "updatedAt": "2026-12-01T12:56:31.282Z"
   },
   "blocks": [
     {
@@ -52,24 +52,34 @@
   "passwords": {},
   "analytics": [
     {
-      "id": "ev_mob_view_1796127753817",
-      "username": "av_1796127753815",
+      "id": "ev_mob_view_1796129791283",
+      "username": "av_1796129791280",
       "eventType": "page_view",
       "blockId": null,
       "country": "United States",
       "referrer": "instagram",
       "device": "mobile",
-      "createdAt": "2026-12-01T12:22:33.817Z"
+      "createdAt": "2026-12-01T12:56:31.283Z"
     },
     {
-      "id": "ev_mob_click_1796127754362",
-      "username": "av_1796127753815",
+      "id": "ev_mob_click_1796129791799",
+      "username": "av_1796129791280",
       "eventType": "link_click",
       "blockId": "blk_1",
       "country": "United States",
       "referrer": "direct",
       "device": "mobile",
-      "createdAt": "2026-12-01T12:22:33.817Z"
+      "createdAt": "2026-12-01T12:56:31.283Z"
+    },
+    {
+      "id": "ev_desk_view_1796129791889",
+      "username": "av_1796129791280",
+      "eventType": "page_view",
+      "blockId": null,
+      "country": "India",
+      "referrer": "x",
+      "device": "desktop",
+      "createdAt": "2026-12-01T12:56:31.283Z"
     }
   ],
   "appearanceHistory": {

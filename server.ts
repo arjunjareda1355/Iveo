@@ -701,6 +701,15 @@ async function startServer() {
     next();
   });
 
+  const STATIC_ASSET_EXT_RE =
+    /\.(?:js|mjs|cjs|css|map|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|eot|otf|json|xml|txt|webmanifest|pdf|mp3|mp4|wav)$/i;
+  const isMissingStaticAssetPath = (reqPath: string): boolean => {
+    if (!reqPath) return false;
+    if (reqPath.startsWith('/assets/')) return true;
+    if (!reqPath.startsWith('/@') && STATIC_ASSET_EXT_RE.test(reqPath)) return true;
+    return false;
+  };
+
   // 5. Vite Dev Server / Static SPA Fallback
   if (!isProd || !hasBuiltDist) {
     const { createServer } = await import('vite');
@@ -713,6 +722,9 @@ async function startServer() {
     app.use('*', async (req, res, next) => {
       const url = req.originalUrl;
       if (url.startsWith('/api/')) return next();
+      if (isMissingStaticAssetPath(req.path)) {
+        return res.status(404).type('text/plain').send('Asset not found');
+      }
       try {
         let template = fs.readFileSync(path.resolve(__dirname, 'index.html'), 'utf-8');
         template = await vite.transformIndexHtml(url, template);
@@ -720,7 +732,13 @@ async function startServer() {
         if (ssr.status === 301 && ssr.redirectLocation) {
           return res.redirect(301, ssr.redirectLocation);
         }
-        return res.status(ssr.status).set({ 'Content-Type': 'text/html' }).end(ssr.html);
+        return res
+          .status(ssr.status)
+          .set({
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+          })
+          .end(ssr.html);
       } catch (e: any) {
         vite.ssrFixStacktrace(e);
         next(e);
@@ -728,9 +746,17 @@ async function startServer() {
     });
   } else {
     const prodIndexPath = path.resolve(distPath, 'index.html');
-    const cachedProdHtml = fs.existsSync(prodIndexPath)
-      ? fs.readFileSync(prodIndexPath, 'utf-8')
-      : '';
+    let cachedProdHtml = '';
+    let cachedProdMtimeMs = -1;
+    const getProdIndexHtml = (): string => {
+      if (!fs.existsSync(prodIndexPath)) return '';
+      const stat = fs.statSync(prodIndexPath);
+      if (!cachedProdHtml || stat.mtimeMs !== cachedProdMtimeMs) {
+        cachedProdHtml = fs.readFileSync(prodIndexPath, 'utf-8');
+        cachedProdMtimeMs = stat.mtimeMs;
+      }
+      return cachedProdHtml;
+    };
 
     // Cache hashed JS/CSS/SVG bundle files with gzip compression + 7-day immutable cache
     const assetsDir = path.resolve(distPath, 'assets');
@@ -793,18 +819,34 @@ async function startServer() {
         immutable: true,
       })
     );
+    app.use('/assets', (_req, res) => {
+      return res.status(404).type('text/plain').send('Asset not found');
+    });
     app.use(express.static(distPath, { index: false, maxAge: '1h' }));
 
     app.get('*', async (req, res) => {
+      if (isMissingStaticAssetPath(req.path)) {
+        return res.status(404).type('text/plain').send('Asset not found');
+      }
       try {
-        const template = cachedProdHtml || fs.readFileSync(prodIndexPath, 'utf-8');
+        const template = getProdIndexHtml();
+        if (!template) {
+          return res.status(503).type('text/plain').send('Application build not found.');
+        }
         const ssr = await applySsrSeoTags(req, template);
         if (ssr.status === 301 && ssr.redirectLocation) {
           return res.redirect(301, ssr.redirectLocation);
         }
-        return res.status(ssr.status).set({ 'Content-Type': 'text/html; charset=utf-8' }).send(ssr.html);
+        return res
+          .status(ssr.status)
+          .set({
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+          })
+          .send(ssr.html);
       } catch {
         if (fs.existsSync(prodIndexPath)) {
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
           return res.sendFile(prodIndexPath);
         }
         return res.status(503).type('text/plain').send('Application build not found.');

@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect } from 'react';
+import React, { Suspense, useEffect } from 'react';
 import { Routes, Route, useLocation, useParams, Navigate } from 'react-router-dom';
 import { Landing } from './pages/Landing';
 import {
@@ -8,31 +8,40 @@ import {
 import { AccountDeletionProvider } from './components/account/AccountDeletionProvider';
 import { getSubdomainFromHostname } from './lib/site';
 import { useLoader } from './components/ui/LoaderProvider';
+import { lazyWithRetry } from './lib/lazyWithRetry';
 
-// Lazy-load every route except the landing page
-const LoginPage = lazy(() => import('./pages/LoginPage'));
-const SignupPage = lazy(() => import('./pages/SignupPage'));
-const OnboardingPage = lazy(() => import('./pages/OnboardingPage'));
-const DashboardPage = lazy(() => import('./pages/DashboardPage'));
-const AccountPage = lazy(() => import('./pages/AccountPage'));
-const Legal = lazy(() => import('./pages/Legal'));
-const PublicProfilePlaceholder = lazy(
-  () => import('./pages/PublicProfilePlaceholder')
+// Lazy-load every route except the landing page (with retry + stale-chunk recovery)
+const LoginPage = lazyWithRetry(() => import('./pages/LoginPage'), 'LoginPage');
+const SignupPage = lazyWithRetry(() => import('./pages/SignupPage'), 'SignupPage');
+const OnboardingPage = lazyWithRetry(() => import('./pages/OnboardingPage'), 'OnboardingPage');
+const DashboardPage = lazyWithRetry(() => import('./pages/DashboardPage'), 'DashboardPage');
+const AccountPage = lazyWithRetry(() => import('./pages/AccountPage'), 'AccountPage');
+const Legal = lazyWithRetry(() => import('./pages/Legal'), 'Legal');
+const PublicProfilePlaceholder = lazyWithRetry(
+  () => import('./pages/PublicProfilePlaceholder'),
+  'PublicProfilePlaceholder'
 );
-const SSOCallbackPage = lazy(() => import('./pages/SSOCallbackPage'));
-const DiscoverPage = lazy(() => import('./pages/DiscoverPage'));
-const SeoAdminPage = lazy(() => import('./pages/SeoAdminPage'));
-const EmbedProfilePage = lazy(() => import('./pages/EmbedProfilePage'));
-const ReportPage = lazy(() => import('./pages/ReportPage'));
-const NotFound = lazy(() => import('./pages/NotFound'));
+const SSOCallbackPage = lazyWithRetry(() => import('./pages/SSOCallbackPage'), 'SSOCallbackPage');
+const DiscoverPage = lazyWithRetry(() => import('./pages/DiscoverPage'), 'DiscoverPage');
+const SeoAdminPage = lazyWithRetry(() => import('./pages/SeoAdminPage'), 'SeoAdminPage');
+const EmbedProfilePage = lazyWithRetry(() => import('./pages/EmbedProfilePage'), 'EmbedProfilePage');
+const ReportPage = lazyWithRetry(() => import('./pages/ReportPage'), 'ReportPage');
+const NotFound = lazyWithRetry(() => import('./pages/NotFound'), 'NotFound');
 
-// Scroll to top on route change
+// Scroll to top (or hash target) on route change
 function ScrollToTop() {
-  const { pathname } = useLocation();
+  const { pathname, hash } = useLocation();
 
   useEffect(() => {
+    if (hash) {
+      const el = document.getElementById(hash.slice(1));
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth' });
+        return;
+      }
+    }
     window.scrollTo(0, 0);
-  }, [pathname]);
+  }, [pathname, hash]);
 
   return null;
 }
@@ -242,6 +251,8 @@ export default function App() {
           <Route path="/terms" element={<Legal />} />
 
           {/* 7. Protected SEO Admin Console & Public Embed / Report Routes */}
+          <Route path="/admin" element={<Navigate to="/admin/seo" replace />} />
+          <Route path="/seo" element={<Navigate to="/admin/seo" replace />} />
           <Route path="/admin/seo" element={<SeoAdminPage />} />
           <Route path="/embed/:username" element={<EmbedProfilePage />} />
           <Route path="/embed" element={<EmbedProfilePage />} />
