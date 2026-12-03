@@ -17,7 +17,7 @@ import { setAnalyticsContext, trackView, trackClick } from '../lib/analytics/tra
 import { resolveSource } from '../lib/analytics/sources';
 import { trackLinkClick } from '../lib/analytics-seam';
 import { normalizeGoogleAnalyticsId, normalizeMetaPixelId } from '../lib/integrations';
-import { formatExternalUrl } from '../lib/urls';
+import { formatExternalUrl, normalizeSocialUrl } from '../lib/urls';
 import { getFontCssFamily, loadGoogleFonts } from '../lib/fonts';
 import { resolveEffectiveTokens } from '../lib/colors';
 import { computeBackgroundLayers } from '../lib/backgrounds';
@@ -492,7 +492,20 @@ const PublicProfilePlaceholderInner: React.FC<{ clean: string; isReservedName: b
         customSeoDescription: profile.customSeoDescription,
       });
 
-      const robotsValue = profile.hideFromSearch ? 'noindex, nofollow' : 'index, follow';
+      const hasSocialLinks = Object.values(profile.socials || {}).some(
+        (val) => typeof val === 'string' && val.trim().length > 0
+      );
+      const hasPublicBlocks = (pageData.links || []).some(
+        (blk) => Boolean(blk) && !blk.isProtected
+      );
+      const isEmptyProfile = !bioClean && !hasSocialLinks && !hasPublicBlocks;
+      const robotsValue =
+        profile.hideFromSearch ||
+        profile.status === 'unpublished' ||
+        profile.status === 'private' ||
+        isEmptyProfile
+          ? 'noindex, nofollow'
+          : 'index, follow';
       const baseOgImageUrl = `${origin}/api/og?u=${encodeURIComponent(clean)}`;
       const ogAlt = `${display}'s personal profile on Iveo`;
 
@@ -517,9 +530,9 @@ const PublicProfilePlaceholderInner: React.FC<{ clean: string; isReservedName: b
         }
       );
 
-      const socialUrls = Object.values(profile.socials || {})
-        .filter((val): val is string => typeof val === 'string' && val.trim().length > 0)
-        .map((val) => formatExternalUrl(val));
+      const socialUrls = Object.entries(profile.socials || {})
+        .filter(([, val]) => typeof val === 'string' && val.trim().length > 0)
+        .map(([plat, val]) => normalizeSocialUrl(plat.toLowerCase().trim(), String(val)));
 
       for (const blk of pageData.links || []) {
         if (

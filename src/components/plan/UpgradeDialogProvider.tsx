@@ -1,8 +1,13 @@
-import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, Suspense, lazy } from 'react';
 import { useUser } from '@clerk/react';
-import { UpgradeDialog } from './UpgradeDialog';
-import { PaymentSuccessDialog } from './PaymentSuccessDialog';
 import { ProFeature } from '../../lib/plan';
+
+const LazyUpgradeDialog = lazy(() =>
+  import('./UpgradeDialog').then((m) => ({ default: m.UpgradeDialog }))
+);
+const LazyPaymentSuccessDialog = lazy(() =>
+  import('./PaymentSuccessDialog').then((m) => ({ default: m.PaymentSuccessDialog }))
+);
 import { SubscriptionVerificationResult } from '../../lib/razorpay';
 import { useToast } from '../ui/Toast';
 
@@ -95,17 +100,25 @@ export const UpgradeDialogProvider: React.FC<{ children: React.ReactNode }> = ({
       value={{ openUpgrade, closeUpgrade, showPaymentSuccess }}
     >
       {children}
-      <UpgradeDialog
-        isOpen={isOpen}
-        onClose={closeUpgrade}
-        feature={feature}
-        onSuccess={showPaymentSuccess}
-      />
-      <PaymentSuccessDialog
-        isOpen={isSuccessOpen}
-        onClose={() => setIsSuccessOpen(false)}
-        data={successData}
-      />
+      {isOpen && (
+        <Suspense fallback={null}>
+          <LazyUpgradeDialog
+            isOpen={isOpen}
+            onClose={closeUpgrade}
+            feature={feature}
+            onSuccess={showPaymentSuccess}
+          />
+        </Suspense>
+      )}
+      {isSuccessOpen && (
+        <Suspense fallback={null}>
+          <LazyPaymentSuccessDialog
+            isOpen={isSuccessOpen}
+            onClose={() => setIsSuccessOpen(false)}
+            data={successData}
+          />
+        </Suspense>
+      )}
     </UpgradeDialogContext.Provider>
   );
 };

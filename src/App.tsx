@@ -17,6 +17,8 @@ const OnboardingPage = lazyWithRetry(() => import('./pages/OnboardingPage'), 'On
 const DashboardPage = lazyWithRetry(() => import('./pages/DashboardPage'), 'DashboardPage');
 const AccountPage = lazyWithRetry(() => import('./pages/AccountPage'), 'AccountPage');
 const Legal = lazyWithRetry(() => import('./pages/Legal'), 'Legal');
+const AboutPage = lazyWithRetry(() => import('./pages/AboutPage'), 'AboutPage');
+const FaqPage = lazyWithRetry(() => import('./pages/FaqPage'), 'FaqPage');
 const PublicProfilePlaceholder = lazyWithRetry(
   () => import('./pages/PublicProfilePlaceholder'),
   'PublicProfilePlaceholder'
@@ -243,7 +245,9 @@ export default function App() {
           <Route path="/account" element={<AccountPage />} />
           <Route path="/account/*" element={<AccountSubRouteRedirect />} />
 
-          {/* 6. Public Creator Directory, Pricing & Legal Pages */}
+          {/* 6. Public Creator Directory, Pricing, About, FAQ & Legal Pages */}
+          <Route path="/about" element={<AboutPage />} />
+          <Route path="/faq" element={<FaqPage />} />
           <Route path="/discover" element={<DiscoverPage />} />
           <Route path="/pricing" element={<Landing />} />
           <Route path="/legal" element={<Legal />} />

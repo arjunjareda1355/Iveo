@@ -169,6 +169,32 @@ async function startServer() {
   app.get('/_health', (_req, res) => res.status(200).send('ok'));
   app.get('/healthz', (_req, res) => res.status(200).send('ok'));
 
+  // 0.5 Canonical Host + HTTPS Redirect (www/http -> https://iveo.site) + API X-Robots-Tag
+  app.use((req, res, next) => {
+    const rawHost = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
+    const host = rawHost.toLowerCase().split(':')[0];
+    const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+
+    if (host === 'www.iveo.site') {
+      return res.redirect(301, `https://iveo.site${req.originalUrl || '/'}`);
+    }
+    if ((host === 'iveo.site' || host.endsWith('.iveo.site')) && forwardedProto === 'http') {
+      return res.redirect(301, `https://${host}${req.originalUrl || '/'}`);
+    }
+
+    if (req.path.startsWith('/api/')) {
+      const allowIndexApi =
+        req.path === '/api/og' ||
+        req.path.startsWith('/api/avatar/') ||
+        req.path.startsWith('/api/cards/banner/') ||
+        req.path.startsWith('/api/backgrounds/');
+      if (!allowIndexApi) {
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      }
+    }
+    next();
+  });
+
   // 1. Razorpay API routes
   const razorpayModule = await import('./api/razorpay.ts');
   const clerkWebhookModule = await import('./api/clerk-webhook.ts');
@@ -387,6 +413,7 @@ async function startServer() {
   app.get('/api/seo/admin/validate', dbHandlers.handleSeoAdminValidate);
   app.post('/api/seo/admin/inspect', dbHandlers.handleSeoAdminInspect);
   app.post('/api/seo/admin/moderate-background', dbHandlers.handleSeoAdminModerateBackground);
+  app.get('/api/seo/admin/bing-stats', dbHandlers.handleSeoAdminBingStats);
   app.get('/api/seo/admin/gsc-config', dbHandlers.handleSeoAdminGetGscConfig);
   app.post('/api/seo/admin/gsc-config', dbHandlers.handleSeoAdminSaveGscConfig);
   app.delete('/api/seo/admin/gsc-config', dbHandlers.handleSeoAdminDeleteGscConfig);
@@ -634,37 +661,16 @@ async function startServer() {
 
   const { resolveSeoHeadForSegment } = await import('./api/page.ts');
   const { injectHead, injectRootSsr } = await import('./api/_lib/html.ts');
-  const { isUserPageLocation } = await import('./src/lib/intro.ts');
-
-  const stripSiteIntroMarkup = (html: string): string => {
-    return html
-      .replace(/<style id="iveo-intro-css">[\s\S]*?<\/style>/i, '')
-      .replace(/<div id="iveo-intro"[\s\S]*?<div class="iv-edge"><\/div>\s*<\/div>/i, '')
-      .replace(/<script id="iveo-intro-js">[\s\S]*?<\/script>/i, '');
-  };
 
   const applySsrSeoTags = async (
     req: ExpressReq,
     html: string
-  ): Promise<{ html: string; status: number; redirectLocation?: string }> => {
+  ): Promise<{ html: string; status: number; redirectLocation?: string; xRobotsTag?: string }> => {
     const cleanPath = (req.path || '/').replace(/^\/+|\/+$/g, '');
-    const host = (req.get('host') || '').toLowerCase();
-    const qIndex = req.originalUrl.indexOf('?');
-    const search = qIndex !== -1 ? req.originalUrl.slice(qIndex) : '';
-    const isUserPage = isUserPageLocation({
-      pathname: req.path || '/',
-      hostname: host,
-      search,
-    });
-
-    let resultHtml = html;
-    if (isUserPage) {
-      resultHtml = stripSiteIntroMarkup(resultHtml);
-    }
 
     // Ignore static asset requests containing file extensions (e.g. .svg, .js, .css, .png)
     if (cleanPath && cleanPath.includes('.')) {
-      return { html: resultHtml, status: 200 };
+      return { html, status: 200 };
     }
 
     const origin = resolveRequestOrigin(req);
@@ -672,20 +678,10 @@ async function startServer() {
     const resolved = await resolveSeoHeadForSegment(origin, cleanPath, { pageNum });
 
     if (resolved.httpStatus === 301 && resolved.redirectLocation) {
-      return { html: resultHtml, status: 301, redirectLocation: resolved.redirectLocation };
+      return { html, status: 301, redirectLocation: resolved.redirectLocation };
     }
 
-    if (
-      resolved.foundProfile ||
-      resolved.httpStatus === 404 ||
-      cleanPath.startsWith('admin') ||
-      cleanPath.startsWith('embed') ||
-      cleanPath === 'report' ||
-      cleanPath === 'discover'
-    ) {
-      resultHtml = stripSiteIntroMarkup(resultHtml);
-    }
-
+    let resultHtml = html;
     if (resolved.tags) {
       resultHtml = injectHead(resultHtml, resolved.tags);
     }
@@ -693,11 +689,16 @@ async function startServer() {
       resultHtml = injectRootSsr(resultHtml, resolved.ssrBodyHtml);
     }
 
-    return { html: resultHtml, status: resolved.httpStatus };
+    return {
+      html: resultHtml,
+      status: resolved.httpStatus,
+      xRobotsTag: resolved.xRobotsTag,
+    };
   };
 
   app.use('/embed', (_req, res, next) => {
     res.setHeader('Content-Security-Policy', 'frame-ancestors *;');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     next();
   });
 
@@ -732,13 +733,14 @@ async function startServer() {
         if (ssr.status === 301 && ssr.redirectLocation) {
           return res.redirect(301, ssr.redirectLocation);
         }
-        return res
-          .status(ssr.status)
-          .set({
-            'Content-Type': 'text/html; charset=utf-8',
-            'Cache-Control': 'no-cache, no-store, must-revalidate',
-          })
-          .end(ssr.html);
+        const headers: Record<string, string> = {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+        };
+        if (ssr.xRobotsTag) {
+          headers['X-Robots-Tag'] = ssr.xRobotsTag;
+        }
+        return res.status(ssr.status).set(headers).end(ssr.html);
       } catch (e: any) {
         vite.ssrFixStacktrace(e);
         next(e);
@@ -837,13 +839,14 @@ async function startServer() {
         if (ssr.status === 301 && ssr.redirectLocation) {
           return res.redirect(301, ssr.redirectLocation);
         }
-        return res
-          .status(ssr.status)
-          .set({
-            'Content-Type': 'text/html; charset=utf-8',
-            'Cache-Control': 'no-cache, no-store, must-revalidate',
-          })
-          .send(ssr.html);
+        const headers: Record<string, string> = {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+        };
+        if (ssr.xRobotsTag) {
+          headers['X-Robots-Tag'] = ssr.xRobotsTag;
+        }
+        return res.status(ssr.status).set(headers).send(ssr.html);
       } catch {
         if (fs.existsSync(prodIndexPath)) {
           res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');

@@ -7,9 +7,15 @@ import { loadPublicPage, type PublicPageServerData } from './_lib/publicPage.ts'
 import { dbGetRedirectTarget } from './_lib/azureSql.ts';
 import { ogImageAddress } from './_lib/site.ts';
 import {
+  buildAboutSsrHtml,
   buildDiscoverSsrHtml,
+  buildFaqHeadJsonLd,
+  buildFaqSsrHtml,
+  buildLandingSsrHtml,
+  buildLegalSsrHtml,
   buildMainDomainHeadTags,
   buildNotFoundProfileResult,
+  buildPricingSsrHtml,
   buildProfileSeoPayload,
   MAIN_SEO_DESCRIPTION,
   MAIN_SEO_TITLE,
@@ -27,6 +33,14 @@ const PRIVATE_ROUTE_LABELS: Record<string, string> = {
 };
 
 const PUBLIC_INFO_META: Record<string, { title: string; description: string }> = {
+  about: {
+    title: 'About Iveo – Personal Link Pages for Creators | Iveo',
+    description: 'Learn how Iveo gives creators, musicians, writers, and small businesses one fast, calm link page without clutter or tracking.',
+  },
+  faq: {
+    title: 'Frequently Asked Questions | Iveo',
+    description: 'Answers to common questions about Iveo free and Pro plans, analytics, embeds, custom usernames, and privacy.',
+  },
   discover: {
     title: 'Discover Creators & Public Profiles | Iveo',
     description: 'Browse creators, designers, musicians, and builders on Iveo. Explore curated link pages and projects across iveo.site.',
@@ -174,6 +188,7 @@ export async function resolveSeoHeadForSegment(
   foundProfile: boolean;
   httpStatus: 200 | 404 | 301;
   redirectLocation?: string;
+  xRobotsTag?: string;
 }> {
   const cleanFull = (rawSegment || '').replace(/^\/+|\/+$/g, '').toLowerCase();
   const firstSegment = cleanFull.split('/')[0] || '';
@@ -194,13 +209,14 @@ export async function resolveSeoHeadForSegment(
       failed: false,
       foundProfile: false,
       httpStatus: 200,
+      xRobotsTag: 'noindex, nofollow',
     };
   }
 
   if (!cleanFull || ['@vite', '@react-refresh', '@fs', '@id'].includes(firstSegment)) {
     return {
       tags: buildMainDomainHeadTags(origin),
-      ssrBodyHtml: '',
+      ssrBodyHtml: buildLandingSsrHtml(origin),
       cacheControl: 'public, s-maxage=300, stale-while-revalidate=3600',
       failed: false,
       foundProfile: false,
@@ -250,6 +266,7 @@ export async function resolveSeoHeadForSegment(
       failed,
       foundProfile: true,
       httpStatus: decision.httpStatus,
+      xRobotsTag: decision.indexable ? undefined : 'noindex, nofollow',
     };
   }
 
@@ -271,10 +288,12 @@ export async function resolveSeoHeadForSegment(
       failed,
       foundProfile: false,
       httpStatus: 200,
+      xRobotsTag: 'noindex, nofollow',
     };
   }
 
   if (segmentKind === 'info') {
+    const isReport = firstSegment === 'report';
     const meta = PUBLIC_INFO_META[firstSegment] || {
       title: MAIN_SEO_TITLE,
       description: MAIN_SEO_DESCRIPTION,
@@ -286,15 +305,27 @@ export async function resolveSeoHeadForSegment(
         : `https://iveo.site/${firstSegment}`;
     const ogImg = ogImageAddress(origin);
     const ssrBodyHtml =
-      firstSegment === 'discover' ? await buildDiscoverSsrHtml(origin, pageNum) : '';
+      firstSegment === 'discover'
+        ? await buildDiscoverSsrHtml(origin, pageNum)
+        : firstSegment === 'about'
+          ? buildAboutSsrHtml(origin)
+          : firstSegment === 'faq'
+            ? buildFaqSsrHtml(origin)
+            : firstSegment === 'pricing'
+              ? buildPricingSsrHtml(origin)
+              : firstSegment === 'privacy' || firstSegment === 'terms' || firstSegment === 'legal'
+                ? buildLegalSsrHtml(origin, firstSegment)
+                : '';
     const pageSuffix = firstSegment === 'discover' && pageNum > 1 ? ` (Page ${pageNum})` : '';
     const resolvedTitle =
       pageSuffix && meta.title.includes(' | Iveo')
         ? meta.title.replace(' | Iveo', `${pageSuffix} | Iveo`)
         : `${meta.title}${pageSuffix}`;
+    const robotsDirective = isReport ? 'noindex, nofollow' : 'index, follow';
+    const faqSchema = firstSegment === 'faq' ? `\n    ${buildFaqHeadJsonLd()}` : '';
     const tags = `<title>${escapeHtml(resolvedTitle)}</title>
     <meta name="description" content="${escapeHtml(meta.description)}" />
-    <meta name="robots" content="index, follow" />
+    <meta name="robots" content="${robotsDirective}" />
     <link rel="canonical" href="${escapeHtml(canonical)}" />
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="en_US" />
@@ -308,14 +339,15 @@ export async function resolveSeoHeadForSegment(
     <meta name="twitter:site" content="@iveosite" />
     <meta name="twitter:title" content="${escapeHtml(resolvedTitle)}" />
     <meta name="twitter:description" content="${escapeHtml(meta.description)}" />
-    <meta name="twitter:image" content="${escapeHtml(ogImg)}" />`;
+    <meta name="twitter:image" content="${escapeHtml(ogImg)}" />${faqSchema}`;
     return {
       tags,
       ssrBodyHtml,
-      cacheControl: 'public, s-maxage=300, stale-while-revalidate=3600',
+      cacheControl: isReport ? 'no-store' : 'public, s-maxage=300, stale-while-revalidate=3600',
       failed,
       foundProfile: false,
       httpStatus: 200,
+      xRobotsTag: isReport ? 'noindex, nofollow' : undefined,
     };
   }
 
@@ -328,13 +360,20 @@ export async function resolveSeoHeadForSegment(
     failed,
     foundProfile: false,
     httpStatus: 404,
+    xRobotsTag: 'noindex, nofollow',
   };
 }
 
 async function handleRequest(request: Request, isHead: boolean): Promise<Response> {
   const origin = getSiteOrigin(request);
   const url = new URL(request.url);
-  const rawSegment = url.searchParams.get('u') || '';
+  const querySeg = url.searchParams.get('u');
+  const rawSegment =
+    querySeg !== null
+      ? querySeg
+      : url.pathname.startsWith('/api/page')
+        ? ''
+        : url.pathname;
   const pageParam = parseInt(url.searchParams.get('page') || '1', 10);
 
   const resolved = await resolveSeoHeadForSegment(origin, rawSegment, {
@@ -358,12 +397,17 @@ async function handleRequest(request: Request, isHead: boolean): Promise<Respons
     finalHtml = injectRootSsr(finalHtml, resolved.ssrBodyHtml);
   }
 
+  const responseHeaders: Record<string, string> = {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': cacheControl,
+  };
+  if (resolved.xRobotsTag) {
+    responseHeaders['X-Robots-Tag'] = resolved.xRobotsTag;
+  }
+
   return new Response(isHead ? null : finalHtml, {
     status: resolved.httpStatus,
-    headers: {
-      'Content-Type': 'text/html; charset=utf-8',
-      'Cache-Control': cacheControl,
-    },
+    headers: responseHeaders,
   });
 }
 

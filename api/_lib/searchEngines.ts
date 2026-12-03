@@ -1723,3 +1723,91 @@ export async function testGscConnection(): Promise<{
     };
   }
 }
+
+export interface BingWebmasterStats {
+  configured: boolean;
+  ok: boolean;
+  siteUrl: string;
+  feeds: any[];
+  crawlStats: any[];
+  trafficStats: any[];
+  error: string | null;
+}
+
+/**
+ * Fetches Bing Webmaster sitemap feed status, crawl stats, and rank/traffic stats using server-only BING_WEBMASTER_API_KEY.
+ */
+export async function fetchBingWebmasterStats(): Promise<BingWebmasterStats> {
+  const siteUrl = `${getCanonicalSiteOrigin()}/`;
+  const bingKey = process.env.BING_WEBMASTER_API_KEY?.trim();
+  if (!bingKey) {
+    return {
+      configured: false,
+      ok: false,
+      siteUrl,
+      feeds: [],
+      crawlStats: [],
+      trafficStats: [],
+      error: 'BING_WEBMASTER_API_KEY is not configured on the server.',
+    };
+  }
+
+  const callBingGet = async (method: string) => {
+    const url = `https://ssl.bing.com/webmaster/api.svc/json/${method}?apikey=${encodeURIComponent(bingKey)}&siteUrl=${encodeURIComponent(siteUrl)}`;
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(5000),
+    });
+    const json: any = await res.json().catch(() => null);
+    if (!res.ok) {
+      const rawErr = json?.ErrorMessage || json?.Message || `HTTP ${res.status}`;
+      throw new Error(redactSecrets(String(rawErr)));
+    }
+    return json?.d ?? json ?? [];
+  };
+
+  try {
+    const [feedsRes, crawlRes, trafficRes] = await Promise.allSettled([
+      callBingGet('GetFeeds'),
+      callBingGet('GetCrawlStats'),
+      callBingGet('GetRankAndTrafficStats'),
+    ]);
+
+    const feeds = feedsRes.status === 'fulfilled' && Array.isArray(feedsRes.value) ? feedsRes.value.slice(0, 20) : [];
+    const crawlStats =
+      crawlRes.status === 'fulfilled' && Array.isArray(crawlRes.value) ? crawlRes.value.slice(-14) : [];
+    const trafficStats =
+      trafficRes.status === 'fulfilled' && Array.isArray(trafficRes.value) ? trafficRes.value.slice(-14) : [];
+
+    const errors = [feedsRes, crawlRes, trafficRes]
+      .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+      .map((r) => redactSecrets(String(r.reason?.message || 'Bing API error')));
+
+    const anySuccess =
+      feedsRes.status === 'fulfilled' ||
+      crawlRes.status === 'fulfilled' ||
+      trafficRes.status === 'fulfilled';
+
+    return {
+      configured: true,
+      ok: anySuccess,
+      siteUrl,
+      feeds,
+      crawlStats,
+      trafficStats,
+      error: anySuccess ? (errors.length > 0 ? errors[0] : null) : (errors[0] || 'Bing Webmaster API request failed'),
+    };
+  } catch (err: any) {
+    return {
+      configured: true,
+      ok: false,
+      siteUrl,
+      feeds: [],
+      crawlStats: [],
+      trafficStats: [],
+      error: redactSecrets(err?.message || 'Bing Webmaster API error'),
+    };
+  }
+}
+

@@ -490,6 +490,8 @@ export interface PublicProfileData {
   layoutSettings?: LayoutSettings | null;
   businessCard?: BusinessCardConfig | null;
   appearance?: Appearance | null;
+  status?: string;
+  isPublished?: boolean;
   updatedAt?: string | null;
 }
 

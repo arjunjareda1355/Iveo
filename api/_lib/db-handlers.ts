@@ -92,6 +92,7 @@ import {
 } from './seoService.ts';
 import {
   clearGscRuntimeConfigAsync,
+  fetchBingWebmasterStats,
   getGscSafeConfigSummaryAsync,
   inspectUrlWithGsc,
   notifyIndexNow,
@@ -2770,8 +2771,20 @@ export async function handleSeoMeSubmit(req: ExpressReq, res: ExpressRes) {
       });
     }
 
+    const blocks = await resolveAuthoritativeBlocks({ username: page.username, profile: page }).catch(() => []);
+    const nowTs = Date.now();
+    const activePublicCount = (blocks || []).filter((b: any) => {
+      if (!b || b.isActive === false || b.isArchived || b.isProtected) return false;
+      if (b.startAt && Date.parse(b.startAt) > nowTs) return false;
+      if (b.endAt && Date.parse(b.endAt) <= nowTs) return false;
+      return true;
+    }).length;
+
     const decision = evaluateProfileIndexability({
       username: page.username,
+      bio: page.bio ?? undefined,
+      socials: page.socials,
+      activeBlockCount: activePublicCount,
       status: page.status || 'active',
       isPublished: page.isPublished !== false,
       hideFromSearch: page.hideFromSearch,
@@ -2785,7 +2798,9 @@ export async function handleSeoMeSubmit(req: ExpressReq, res: ExpressRes) {
         message:
           decision.reason === 'hide_from_search_enabled'
             ? 'Search indexing is turned off for your profile. Turn on "Allow search engines to index my page" first.'
-            : `Profile is not eligible for search indexing (${decision.reason}).`,
+            : decision.reason === 'empty_profile'
+              ? 'Add a bio, social profile, or active link before submitting your page for search indexing.'
+              : `Profile is not eligible for search indexing (${decision.reason}).`,
       });
     }
 
@@ -3132,4 +3147,21 @@ export async function handleSeoAdminTestGsc(req: ExpressReq, res: ExpressRes) {
   }
 }
 
-
+/**
+ * GET /api/seo/admin/bing-stats
+ * Returns Bing Webmaster sitemap/crawl/traffic stats using server-only BING_WEBMASTER_API_KEY
+ */
+export async function handleSeoAdminBingStats(req: ExpressReq, res: ExpressRes) {
+  const adminActor = await requireVerifiedAdmin(req, res);
+  if (!adminActor) return;
+  try {
+    const stats = await fetchBingWebmasterStats();
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    return res.status(200).json({ ok: stats.ok, stats });
+  } catch (err: any) {
+    return res.status(500).json({
+      ok: false,
+      error: redactSecrets(err?.message || 'Failed to fetch Bing Webmaster stats.'),
+    });
+  }
+}

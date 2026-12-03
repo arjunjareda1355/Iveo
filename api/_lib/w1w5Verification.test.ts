@@ -173,7 +173,7 @@ describe('W1-W5 Verification: Sync, Section Headers, Social Looks, Encrypted GSC
     assert.ok(!descSameName.includes('(@maya)'), `Unexpected duplication in: ${descSameName}`);
 
     const title = buildProfileSeoTitle({ username: 'maya', displayName: 'Maya Lin' });
-    assert.equal(title, 'Maya Lin | Iveo');
+    assert.equal(title, 'Maya Lin (@maya) | Iveo');
   });
 
   it('gscClientValidation strictly checks JSON shape, size cap, and property URLs', () => {

@@ -1,19 +1,12 @@
 User-agent: *
 Allow: /
 Allow: /@*
+Allow: /about
+Allow: /faq
 Allow: /discover
+Allow: /pricing
+Allow: /assets/
 Allow: /api/og
 Disallow: /api/
-Disallow: /dashboard
-Disallow: /admin
-Disallow: /admin/
-Disallow: /onboarding
-Disallow: /account
-Disallow: /login
-Disallow: /signup
-Disallow: /sso-callback
 
 Sitemap: https://iveo.site/sitemap.xml
-Sitemap: https://iveo.site/sitemap-pages.xml
-Sitemap: https://iveo.site/sitemap-profiles.xml
-

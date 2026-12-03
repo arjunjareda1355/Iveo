@@ -689,16 +689,20 @@ export async function firebaseSaveBlocks(
       });
     }
 
+    const activeBlockCount = blocks.filter(
+      (b) => b && b.isActive !== false && !b.isArchived
+    ).length;
+
     ops.push({
       type: 'set',
       ref: doc(serverDb, 'users', clean),
-      data: { blocksInitialized: true, blocksUpdatedAt: nowIso, updatedAt: nowIso },
+      data: { blocksInitialized: true, activeBlockCount, blocksUpdatedAt: nowIso, updatedAt: nowIso },
     });
     if (effectiveUserId && effectiveUserId !== clean && effectiveUserId !== 'owner') {
       ops.push({
         type: 'set',
         ref: doc(serverDb, 'users', effectiveUserId),
-        data: { blocksInitialized: true, blocksUpdatedAt: nowIso, updatedAt: nowIso },
+        data: { blocksInitialized: true, activeBlockCount, blocksUpdatedAt: nowIso, updatedAt: nowIso },
       });
     }
 

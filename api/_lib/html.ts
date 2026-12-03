@@ -66,6 +66,8 @@ export function injectHead(template: string, tags: string): string {
     .replace(/<title[^>]*>[\s\S]*?<\/title>/gi, '')
     .replace(/<meta[^>]*\bname=["']description["'][^>]*>/gi, '')
     .replace(/<meta[^>]*\bname=["']robots["'][^>]*>/gi, '')
+    .replace(/<meta[^>]*\bname=["']google-site-verification["'][^>]*>/gi, '')
+    .replace(/<meta[^>]*\bname=["']msvalidate\.01["'][^>]*>/gi, '')
     .replace(/<meta[^>]*\bproperty=["']og:[^"']*["'][^>]*>/gi, '')
     .replace(/<meta[^>]*\bname=["']twitter:[^"']*["'][^>]*>/gi, '')
     .replace(/<meta[^>]*\bproperty=["']profile:[^"']*["'][^>]*>/gi, '')

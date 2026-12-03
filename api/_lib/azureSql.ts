@@ -2712,7 +2712,20 @@ export async function dbListAllProfiles(): Promise<any[]> {
 
   if (pool) {
     try {
-      const res = await pool.request().query('SELECT * FROM iveo_profiles');
+      const [res, blockCountsRes] = await Promise.all([
+        pool.request().query('SELECT * FROM iveo_profiles'),
+        pool
+          .request()
+          .query(
+            'SELECT LOWER(username) AS uname, COUNT(*) AS cnt FROM iveo_blocks WHERE is_active = 1 AND is_archived = 0 GROUP BY LOWER(username)'
+          )
+          .catch(() => ({ recordset: [] as any[] })),
+      ]);
+      const countByUsername = new Map<string, number>();
+      for (const row of blockCountsRes.recordset || []) {
+        const u = String(row.uname || '').replace(/^@+/, '').toLowerCase().trim();
+        if (u) countByUsername.set(u, Number(row.cnt) || 0);
+      }
       for (const row of res.recordset) {
         const uname = String(row.username || '').replace(/^@+/, '').toLowerCase().trim();
         if (!uname) continue;
@@ -2770,6 +2783,7 @@ export async function dbListAllProfiles(): Promise<any[]> {
           isPublished: Boolean(row.is_published),
           customSeoTitle: integrations.customSeoTitle || null,
           customSeoDescription: integrations.customSeoDescription || null,
+          activeBlockCount: countByUsername.get(uname) ?? 0,
           updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : new Date().toISOString(),
         });
       }
@@ -2781,11 +2795,15 @@ export async function dbListAllProfiles(): Promise<any[]> {
     if (!prof || !uname) continue;
     const resolvedStatus = prof.status || (prof.isPublished === false ? 'unpublished' : 'active');
     if (resolvedStatus === 'deleted' || resolvedStatus === 'deleted_pending') continue;
+    const activeBlockCount = Array.isArray(record.blocks)
+      ? record.blocks.filter((b: any) => b && b.isActive !== false && !b.isArchived).length
+      : 0;
     const candidate = {
       ...prof,
       username: uname,
       status: resolvedStatus,
       isPublished: prof.isPublished !== false,
+      activeBlockCount,
     };
     const prev = byUsername.get(uname);
     if (!prev || isNewerTimestamp(candidate.updatedAt, prev.updatedAt)) {

@@ -209,6 +209,8 @@ export const SeoAdminPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isRegenerating, setIsRegenerating] = useState(false);
+  const [bingStats, setBingStats] = useState<any>(null);
+  const [bingLoading, setBingLoading] = useState(false);
 
   // Shared validator state
   const [inspectUsername, setInspectUsername] = useState('');
@@ -304,6 +306,28 @@ export const SeoAdminPage: React.FC = () => {
       showToast('Failed to regenerate sitemap');
     } finally {
       setIsRegenerating(false);
+    }
+  };
+
+  const handleLoadBingStats = async () => {
+    if (!adminEmail) return;
+    setBingLoading(true);
+    try {
+      const headers = await buildRequestHeaders();
+      const res = await fetch(
+        `/api/seo/admin/bing-stats?adminEmail=${encodeURIComponent(adminEmail)}`,
+        { headers, cache: 'no-store' }
+      );
+      const data = await res.json().catch(() => null);
+      if (!data?.stats) {
+        showToast(data?.error || 'Could not load Bing Webmaster stats');
+        return;
+      }
+      setBingStats(data.stats);
+    } catch {
+      showToast('Failed to load Bing Webmaster stats');
+    } finally {
+      setBingLoading(false);
     }
   };
 
@@ -873,6 +897,38 @@ export const SeoAdminPage: React.FC = () => {
                             ? 'Show less'
                             : `Show more (${recentEvents.length - 5})`}
                         </button>
+                      )}
+                    </div>
+                  )}
+
+                  {report.searchEngines?.bingConfigured && (
+                    <div className="pt-2.5 border-t border-border flex flex-col gap-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[12px] font-semibold text-ink">
+                          Bing Webmaster API
+                        </span>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={handleLoadBingStats}
+                          disabled={bingLoading}
+                          className="!h-7 !min-h-0 !px-2.5 !text-[11.5px] !rounded-[7px]"
+                        >
+                          {bingLoading ? 'Fetching…' : 'Fetch Bing Stats'}
+                        </Button>
+                      </div>
+                      {bingStats && (
+                        <div className="p-2.5 rounded-lg bg-surface-2 border border-border text-[12px] text-muted">
+                          <div>
+                            Feeds: <strong className="text-ink">{bingStats.feeds?.length ?? 0}</strong> ·
+                            Crawl days: <strong className="text-ink">{bingStats.crawlStats?.length ?? 0}</strong> ·
+                            Traffic points: <strong className="text-ink">{bingStats.trafficStats?.length ?? 0}</strong>
+                          </div>
+                          {bingStats.error && (
+                            <p className="mt-1 text-amber-700">{bingStats.error}</p>
+                          )}
+                        </div>
                       )}
                     </div>
                   )}

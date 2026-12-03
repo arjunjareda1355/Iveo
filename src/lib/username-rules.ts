@@ -106,6 +106,7 @@ export type UsernameValidationResult =
 export const PRIVATE_ROUTES = new Set(['login', 'signup', 'dashboard', 'onboarding', 'account', 'admin']);
 export const PUBLIC_INFO_ROUTES = new Set([
   'about',
+  'faq',
   'discover',
   'help',
   'legal',

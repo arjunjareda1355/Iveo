@@ -41,10 +41,12 @@ import {
   handleSeoAdminValidate,
   handleSeoAdminInspect,
   handleSeoAdminModerateBackground,
+  handleSeoAdminBingStats,
   handleBlueskyProfile,
   handleBlueskyFeed,
   handleBlueskyPost,
 } from './_lib/db-handlers.ts';
+import { getOrCreateIndexNowKey } from './_lib/seoIntegrationsStore.ts';
 import {
   handleGetAppearance,
   handlePatchAppearance,
@@ -200,6 +202,18 @@ async function dispatchNode(action: string, req: any, res: any) {
       return handleSeoAdminInspect(req, res);
     case 'seo-moderate-background':
       return handleSeoAdminModerateBackground(req, res);
+    case 'seo-bing-stats':
+      return handleSeoAdminBingStats(req, res);
+    case 'indexnow-key': {
+      const requestedKey = String(req.query?.key || '').trim();
+      const configuredKey = await getOrCreateIndexNowKey().catch(() => null);
+      if (!configuredKey || !requestedKey || requestedKey !== configuredKey) {
+        return res.status(404).send('Not found');
+      }
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      return res.status(200).send(configuredKey);
+    }
     case 'unlock-link':
       return handleUnlockLink(req, res);
     case 'link-password':

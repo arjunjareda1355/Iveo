@@ -3,6 +3,14 @@
   "functions": {
     "api/**/*.ts": { "includeFiles": "{data/**,dist/**}" }
   },
+  "redirects": [
+    {
+      "source": "/:path*",
+      "has": [{ "type": "host", "value": "www.iveo.site" }],
+      "destination": "https://iveo.site/:path*",
+      "permanent": true
+    }
+  ],
   "rewrites": [
     { "source": "/api/avatar/:username", "destination": "/api/avatar?u=:username" },
     { "source": "/api/avatar", "destination": "/api/data?action=avatar-upload" },
@@ -55,6 +63,7 @@
     { "source": "/api/seo/admin/regenerate-sitemap", "destination": "/api/data?action=seo-regenerate" },
     { "source": "/api/seo/admin/validate", "destination": "/api/data?action=seo-validate" },
     { "source": "/api/seo/admin/inspect", "destination": "/api/data?action=seo-inspect" },
+    { "source": "/api/seo/admin/bing-stats", "destination": "/api/data?action=seo-bing-stats" },
     { "source": "/api/seo/admin/moderate-background", "destination": "/api/data?action=seo-moderate-background" },
     { "source": "/api/unlock-link", "destination": "/api/data?action=unlock-link" },
     { "source": "/api/link-password/status", "destination": "/api/data?action=link-password-status" },
@@ -68,9 +77,10 @@
     { "source": "/sitemap-profiles.xml", "destination": "/api/data?action=sitemap-profiles" },
     { "source": "/sitemap-profiles-:page([0-9]+).xml", "destination": "/api/data?action=sitemap-profiles&page=:page" },
     { "source": "/sitemap-:page([0-9]+).xml", "destination": "/api/data?action=sitemap-page&page=:page" },
-    { "source": "/@:username([A-Za-z0-9-]{3,30})", "destination": "/api/page?u=@:username" },
-    { "source": "/:username([A-Za-z0-9-]{3,30})", "destination": "/api/page?u=:username" },
-    { "source": "/((?!api/).*)", "destination": "/index.html" }
+    { "source": "/:verificationKey([a-fA-F0-9]{16,128}).txt", "destination": "/api/data?action=indexnow-key&key=:verificationKey" },
+    { "source": "/", "destination": "/api/page?u=" },
+    { "source": "/@:username", "destination": "/api/page?u=@:username" },
+    { "source": "/:path((?!api/|assets/|robots\\.txt|sitemap|llms\\.txt)[^.]*)", "destination": "/api/page?u=:path" }
   ],
   "headers": [
     {

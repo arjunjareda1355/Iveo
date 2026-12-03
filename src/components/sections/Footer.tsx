@@ -102,6 +102,14 @@ export const Footer: React.FC = () => {
               </li>
               <li>
                 <Link
+                  to="/about"
+                  className="text-ink-2 hover:text-ink hover:underline underline-offset-[3px] focus-visible:outline-2 focus-visible:outline-ink"
+                >
+                  About
+                </Link>
+              </li>
+              <li>
+                <Link
                   to="/discover"
                   className="text-ink-2 hover:text-ink hover:underline underline-offset-[3px] focus-visible:outline-2 focus-visible:outline-ink"
                 >
@@ -126,12 +134,12 @@ export const Footer: React.FC = () => {
             </span>
             <ul className="flex flex-col gap-3 text-[14px]">
               <li>
-                <a
-                  href="#faq"
+                <Link
+                  to="/faq"
                   className="text-ink-2 hover:text-ink hover:underline underline-offset-[3px] focus-visible:outline-2 focus-visible:outline-ink"
                 >
                   FAQ
-                </a>
+                </Link>
               </li>
               <li>
                 <a

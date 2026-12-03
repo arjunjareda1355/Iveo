@@ -74,7 +74,7 @@ export const RESERVED = new Set([
 ]);
 
 export const PRIVATE_ROUTES = ['login', 'signup', 'sso-callback', 'dashboard', 'onboarding', 'account', 'admin', 'seo'];
-export const PUBLIC_INFO_ROUTES = ['privacy', 'terms', 'pricing', 'legal', 'discover', 'embed', 'report'];
+export const PUBLIC_INFO_ROUTES = ['about', 'faq', 'privacy', 'terms', 'pricing', 'legal', 'discover', 'embed', 'report'];
 
 export const OWNER_EMAILS_LIST = [
   'arjunjareda2007@gmail.com',

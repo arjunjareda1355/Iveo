@@ -42,12 +42,21 @@ export function buildProfileSeoTitle(input: ProfileSeoMetaInput): string {
   const cleanUsername = String(input.username || '')
     .replace(/^@+/, '')
     .trim();
-  const display =
-    sanitizeSeoMetaText(input.displayName, 60) ||
-    (cleanUsername ? `@${cleanUsername}` : 'Creator');
-  const suffix = ' | Iveo';
-  const maxNameLen = Math.max(12, 65 - suffix.length);
-  return `${truncateAtWord(display, maxNameLen)}${suffix}`;
+  const display = sanitizeSeoMetaText(input.displayName, 45);
+  const brandSuffix = ' | Iveo';
+
+  if (!display || (cleanUsername && display.replace(/^@+/, '').toLowerCase() === cleanUsername.toLowerCase())) {
+    const handle = cleanUsername ? `@${cleanUsername}` : 'Creator';
+    return `${truncateAtWord(handle, 65 - brandSuffix.length)}${brandSuffix}`;
+  }
+
+  if (!cleanUsername) {
+    return `${truncateAtWord(display, 65 - brandSuffix.length)}${brandSuffix}`;
+  }
+
+  const handleSuffix = ` (@${cleanUsername})${brandSuffix}`;
+  const maxNameLen = Math.max(8, 65 - handleSuffix.length);
+  return `${truncateAtWord(display, maxNameLen)}${handleSuffix}`;
 }
 
 export function buildProfileSeoDescription(input: ProfileSeoMetaInput): string {

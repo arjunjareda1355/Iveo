@@ -5,12 +5,16 @@ import 'dotenv/config';
  * Never import from src/.
  */
 
+function normalizeApexHost(host: string): string {
+  return host.toLowerCase() === 'www.iveo.site' ? 'iveo.site' : host;
+}
+
 function forceHttpsIfRemote(rawUrl: string): string {
   const u = new URL(rawUrl);
   const hostname = u.hostname.toLowerCase();
   const isLocal = hostname === 'localhost' || hostname.startsWith('127.') || hostname === '0.0.0.0';
   const proto = isLocal ? u.protocol : 'https:';
-  return `${proto}//${u.host}`;
+  return `${proto}//${normalizeApexHost(u.host)}`;
 }
 
 export function getSiteOrigin(request?: Request): string {
@@ -36,7 +40,7 @@ export function getSiteOrigin(request?: Request): string {
     const host = rawHost ? rawHost.split(',')[0].trim() : '';
     if (host) {
       const isLocal = host.includes('localhost') || host.startsWith('127.');
-      return `${isLocal ? proto : 'https'}://${host}`;
+      return `${isLocal ? proto : 'https'}://${normalizeApexHost(host)}`;
     }
   }
 
@@ -70,7 +74,8 @@ export function getCanonicalSiteOrigin(): string {
     try {
       const u = new URL(explicitOrigin);
       if ((u.protocol === 'https:' || u.protocol === 'http:') && !u.host.includes('localhost') && !u.host.startsWith('127.')) {
-        return `https://${u.host}`;
+        const cleanHost = u.host.toLowerCase() === 'www.iveo.site' ? 'iveo.site' : u.host;
+        return `https://${cleanHost}`;
       }
     } catch {}
   }
@@ -79,13 +84,15 @@ export function getCanonicalSiteOrigin(): string {
     if (gscSite.startsWith('sc-domain:')) {
       const domain = gscSite.slice('sc-domain:'.length);
       if (domain && !domain.includes('localhost')) {
-        return `https://${domain}`;
+        const cleanDomain = domain.toLowerCase() === 'www.iveo.site' ? 'iveo.site' : domain;
+        return `https://${cleanDomain}`;
       }
     } else {
       try {
         const u = new URL(gscSite);
         if ((u.protocol === 'https:' || u.protocol === 'http:') && !u.host.includes('localhost') && !u.host.startsWith('127.')) {
-          return `https://${u.host}`;
+          const cleanHost = u.host.toLowerCase() === 'www.iveo.site' ? 'iveo.site' : u.host;
+          return `https://${cleanHost}`;
         }
       } catch {}
     }
@@ -97,12 +104,22 @@ export function getBuyMeACoffeeToken(): string | undefined {
   return process.env.BUYMEACOFFEE_ACCESS_TOKEN?.trim() || undefined;
 }
 
+function extractMetaToken(rawValue: string | undefined): string | undefined {
+  const trimmed = (rawValue || '').trim().replace(/^['"]|['"]$/g, '');
+  if (!trimmed) return undefined;
+  const metaMatch = trimmed.match(/content=["']([^"']+)["']/i);
+  if (metaMatch && metaMatch[1]) {
+    return metaMatch[1].trim() || undefined;
+  }
+  return trimmed.replace(/[<>"']/g, '').trim() || undefined;
+}
+
 export function getGoogleSiteVerification(): string | undefined {
-  return process.env.GOOGLE_SITE_VERIFICATION?.trim() || undefined;
+  return extractMetaToken(process.env.GOOGLE_SITE_VERIFICATION);
 }
 
 export function getBingSiteVerification(): string | undefined {
-  return process.env.BING_SITE_VERIFICATION?.trim() || undefined;
+  return extractMetaToken(process.env.BING_SITE_VERIFICATION);
 }
 
 export function getIndexNowKey(): string | undefined {
