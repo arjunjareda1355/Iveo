@@ -672,7 +672,6 @@ export function buildLandingSsrHtml(requestOrigin?: string): string {
       </nav>
     </header>
     <section style="padding:48px 0 32px;">
-      <p style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#666666;margin:0 0 12px;">${escapeHtml(copy.hero.eyebrow)}</p>
       <h1 style="font-size:40px;line-height:1.15;margin:0 0 16px;">${escapeHtml(copy.hero.headingPart1)} ${escapeHtml(copy.hero.headingPart2)} ${escapeHtml(copy.hero.headingAccent)}</h1>
       <p style="font-size:18px;line-height:1.6;color:#444444;max-width:640px;">${escapeHtml(copy.hero.lead)}</p>
       <p style="margin-top:20px;"><a href="${escapeHtml(base)}/signup" style="display:inline-block;padding:12px 20px;background:#111111;color:#ffffff;text-decoration:none;border-radius:10px;">Claim your iveo.site/@username</a></p>
@@ -714,7 +713,7 @@ export function buildAboutSsrHtml(requestOrigin?: string): string {
     .map((p) => `<li><strong>${escapeHtml(p.title)}</strong>: ${escapeHtml(p.body)}</li>`)
     .join('');
   return `<main id="iveo-ssr-about" style="max-width:760px;margin:48px auto;padding:24px;font-family:Inter,system-ui,sans-serif;color:#111111;">
-    <h1>The 2027 new link in bio built for calm, fast creator identity</h1>
+    <h1>One calm home for everything you share</h1>
     <p>${escapeHtml(copy.hero.lead)}</p>
     <section>
       <h2>${escapeHtml(copy.principles.heading)}</h2>
@@ -1114,8 +1113,8 @@ export async function buildDiscoverSsrData(
   }
 
   const ssrBodyHtml = `<main id="iveo-ssr-discover" style="max-width:860px;margin:48px auto;padding:24px;font-family:system-ui,sans-serif;">
-    <h1>Discover Top Creators on Iveo</h1>
-    <p>Explore public creator profiles, digital portfolios, and 2027 link in bio pages hosted on Iveo.</p>
+    <h1>Discover Creators on Iveo</h1>
+    <p>Browse public personal spaces, portfolios, and link hubs crafted by creators on Iveo.</p>
     <ul>${items}</ul>
     ${navLinks.length > 0 ? `<nav aria-label="Pagination">${navLinks.join(' · ')}</nav>` : ''}
     <footer><a href="${escapeHtml(canonicalOrigin)}/">Back to Iveo home</a> · <a href="${escapeHtml(canonicalOrigin)}/about">About</a> · <a href="${escapeHtml(canonicalOrigin)}/pricing">Pricing</a></footer>

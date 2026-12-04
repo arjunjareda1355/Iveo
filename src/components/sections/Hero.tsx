@@ -50,9 +50,6 @@ export const Hero: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-8 items-center">
           {/* Left Column (7 of 12) */}
           <div className="lg:col-span-7 flex flex-col items-start z-10">
-            <span className="font-mono text-[12px] font-medium uppercase tracking-[0.08em] text-muted mb-3 select-none">
-              {copy.hero.eyebrow}
-            </span>
             {/* H1 Display: 3 lines on desktop */}
             <h1 className="text-[clamp(2.5rem,1.6rem+4vw,4.5rem)] font-medium leading-[1.02] tracking-[-0.035em] text-ink max-w-[12ch] sm:max-w-[14ch]">
               {copy.hero.headingPart1}

@@ -22,11 +22,10 @@ export const copy = {
     closeMenu: 'Close menu',
   },
   hero: {
-    eyebrow: '2027 Edition · Best link in bio, redesigned',
     headingPart1: 'One link for',
     headingPart2: 'everything',
     headingAccent: 'you make.',
-    lead: 'Built as the 2027 new link in bio platform—iveo gives you one fast, calm, customizable page for your links, music and video embeds, QR codes, digital business cards, and contact details.',
+    lead: 'iveo gives you one fast, calm, customizable page for your links, music and video embeds, QR codes, digital business cards, and contact details.',
     assurances: [
       'Free plan, no card needed',
       'Ready in about two minutes',
@@ -84,7 +83,7 @@ export const copy = {
   features: {
     eyebrow: 'Features',
     heading: "Everything a link page needs. Nothing it doesn't.",
-    lead: 'Designed to be the best link in bio for creators, musicians, writers, and independent brands—fast mobile pages, rich embeds, and readable analytics.',
+    lead: 'Clean tools for creators, musicians, writers, and independent brands—fast mobile pages, rich embeds, and readable analytics.',
     cards: {
       links: {
         title: 'Links, arranged by hand',
@@ -192,14 +191,6 @@ export const copy = {
       {
         question: 'What happens if I cancel Pro?',
         answer: 'Your page stays online on the free plan. Pro-only blocks are hidden, not deleted, so they return if you upgrade again.',
-      },
-      {
-        question: 'Why is iveo considered a leading 2027 link in bio platform?',
-        answer: 'iveo combines instant sub-second mobile page loads, 15+ free creator showcase blocks, YouTube, Spotify, SoundCloud, Bluesky and Epidemic music embeds, custom QR studio, digital business card export, and cookie-free analytics—without ads or clutter.',
-      },
-      {
-        question: 'How does iveo compare to older link in bio tools like Linktree?',
-        answer: 'Unlike older link trees that lock basic styling behind paid tiers or slow down phones with tracking scripts, iveo gives you unlimited links, 6 Vibes, 8 fonts, custom button colors, SEO title/description controls, and automatic Google & Bing sitemap indexing right on the free plan.',
       },
       {
         question: 'How do I get help?',

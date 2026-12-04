@@ -59,7 +59,7 @@ export const AboutPage: React.FC = () => {
             </div>
 
             <h1 className="text-[32px] font-semibold text-ink leading-tight tracking-tight">
-              The 2027 new link in bio built for calm, fast creator identity
+              One calm home for everything you share
             </h1>
 
             <p className="mt-3 text-[16px] text-muted leading-relaxed">

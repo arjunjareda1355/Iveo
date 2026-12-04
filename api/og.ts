@@ -142,8 +142,8 @@ const SITE_OG_COPY: Record<
   { eyebrow: string; headline: string; subtitle: string; bg: string; fg: string; muted: string; accent: string }
 > = {
   home: {
-    eyebrow: '2027 EDITION - LINK IN BIO',
-    headline: 'Best Link in Bio for Creators & Brands.',
+    eyebrow: 'IVEO · LINK IN BIO',
+    headline: 'One link for everything you make.',
     subtitle: 'Unlimited links, embeds, QR cards, and privacy-first analytics - free forever.',
     bg: '#FAFAFA',
     fg: '#0A0A0A',
@@ -152,7 +152,7 @@ const SITE_OG_COPY: Record<
   },
   about: {
     eyebrow: 'ABOUT IVEO',
-    headline: 'The 2027 new link in bio built for calm identity.',
+    headline: 'One calm home for everything you share.',
     subtitle: 'Designed without clutter, tracking cookies, or paywalled essentials.',
     bg: '#FAFAFA',
     fg: '#0A0A0A',
