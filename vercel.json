@@ -3,14 +3,6 @@
   "functions": {
     "api/**/*.ts": { "includeFiles": "{data/**,dist/**}" }
   },
-  "redirects": [
-    {
-      "source": "/:path*",
-      "has": [{ "type": "host", "value": "www.iveo.site" }],
-      "destination": "https://iveo.site/:path*",
-      "permanent": true
-    }
-  ],
   "rewrites": [
     { "source": "/api/avatar/:username", "destination": "/api/avatar?u=:username" },
     { "source": "/api/avatar", "destination": "/api/data?action=avatar-upload" },

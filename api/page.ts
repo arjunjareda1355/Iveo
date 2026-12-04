@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { readFile } from 'node:fs/promises';
 import { getCanonicalSiteOrigin, getSiteOrigin } from './_lib/env.ts';
 import { classifySegment, normalizeUsername } from './_lib/usernames.ts';
@@ -65,26 +66,37 @@ function resolvePrivateRouteLabel(cleanFull: string, firstSegment: string): stri
   return PRIVATE_ROUTE_LABELS[firstSegment] || 'Dashboard';
 }
 
-async function getShellTemplate(origin: string): Promise<{ template: string; isFallback: boolean }> {
-  try {
-    const distPath = path.join(process.cwd(), 'dist', 'index.html');
-    const content = await readFile(distPath, 'utf8');
-    if (content && content.includes('</head>')) {
-      return { template: content, isFallback: false };
-    }
-  } catch {}
-
-  try {
-    const res = await fetch(`${origin}/index.html`, {
-      signal: AbortSignal.timeout(2500),
-    });
-    if (res.ok) {
-      const text = await res.text();
-      if (text && text.includes('</head>')) {
-        return { template: text, isFallback: false };
+async function getShellTemplate(
+  origin: string,
+  requestOrigin?: string
+): Promise<{ template: string; isFallback: boolean }> {
+  const candidatePaths = [
+    path.join(process.cwd(), 'dist', 'index.html'),
+    fileURLToPath(new URL('../dist/index.html', import.meta.url)),
+  ];
+  for (const distPath of candidatePaths) {
+    try {
+      const content = await readFile(distPath, 'utf8');
+      if (content && content.includes('</head>')) {
+        return { template: content, isFallback: false };
       }
-    }
-  } catch {}
+    } catch {}
+  }
+
+  const fetchOrigins = Array.from(new Set([requestOrigin, origin].filter(Boolean) as string[]));
+  for (const baseOrigin of fetchOrigins) {
+    try {
+      const res = await fetch(`${baseOrigin}/index.html`, {
+        signal: AbortSignal.timeout(2500),
+      });
+      if (res.ok) {
+        const text = await res.text();
+        if (text && text.includes('</head>') && /\/assets\/index-[^"']+\.js/i.test(text)) {
+          return { template: text, isFallback: false };
+        }
+      }
+    } catch {}
+  }
 
   const fallback = `<!DOCTYPE html>
 <html lang="en">
@@ -433,7 +445,7 @@ async function handleRequest(request: Request, isHead: boolean): Promise<Respons
     });
   }
 
-  const { template, isFallback } = await getShellTemplate(origin);
+  const { template, isFallback } = await getShellTemplate(origin, url.origin);
   const cacheControl = isFallback || resolved.failed ? 'no-store' : resolved.cacheControl;
 
   let finalHtml = injectHead(template, resolved.tags);
