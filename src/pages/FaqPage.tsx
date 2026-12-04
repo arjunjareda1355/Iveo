@@ -5,16 +5,17 @@ import { Button } from '../components/ui/Button';
 import { Container } from '../components/ui/Container';
 import { Accordion, AccordionItem } from '../components/ui/Accordion';
 import { usePageMeta } from '../hooks/usePageMeta';
+import { getPublicSiteSeoConfig } from '../lib/siteSeo';
 import { SITE_ORIGIN } from '../lib/site';
 import { copy } from '../content/copy';
 
 export const FaqPage: React.FC = () => {
+  const seo = getPublicSiteSeoConfig('faq', { origin: SITE_ORIGIN });
   usePageMeta({
-    title: 'Frequently Asked Questions | Iveo',
-    description:
-      'Answers to common questions about Iveo free and Pro plans, analytics, embeds, custom usernames, and privacy.',
-    canonical: `${SITE_ORIGIN}/faq`,
-    robots: 'index, follow',
+    title: seo.title,
+    description: seo.description,
+    canonical: seo.canonical,
+    robots: seo.config.robots,
   });
 
   useEffect(() => {

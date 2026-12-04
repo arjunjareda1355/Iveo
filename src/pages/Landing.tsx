@@ -13,22 +13,20 @@ import { FinalCta } from '../components/sections/FinalCta';
 import { Footer } from '../components/sections/Footer';
 import { useToast } from '../components/ui/Toast';
 import { usePageMeta } from '../hooks/usePageMeta';
+import { getPublicSiteSeoConfig } from '../lib/siteSeo';
 import { SITE_ORIGIN } from '../lib/site';
 import { copy } from '../content/copy';
 
 export const Landing: React.FC = () => {
   const { pathname } = useLocation();
   const isPricingRoute = pathname === '/pricing';
+  const seo = getPublicSiteSeoConfig(isPricingRoute ? 'pricing' : 'home', { origin: SITE_ORIGIN });
 
   usePageMeta({
-    title: isPricingRoute
-      ? 'Pricing – Free & Pro Plans | Iveo'
-      : 'Iveo – One Link for Everything You Create',
-    description: isPricingRoute
-      ? 'Start free with unlimited links and custom vibes, or upgrade to Iveo Pro for custom fonts, advanced analytics, business cards, and SEO tools.'
-      : 'Create your personal space with Iveo. Share your social links, websites, projects and everything you create through one beautiful, customizable profile.',
-    canonical: `${SITE_ORIGIN}${isPricingRoute ? '/pricing' : '/'}`,
-    robots: 'index, follow',
+    title: seo.title,
+    description: seo.description,
+    canonical: seo.canonical,
+    robots: seo.config.robots,
   });
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();

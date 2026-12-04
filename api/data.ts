@@ -23,8 +23,12 @@ import {
   handleYouTubeOAuthUrl,
   handleYouTubeOAuthCallback,
   handleSocialEmbedLookup,
+  handleEpidemicSearch,
+  handleEpidemicStream,
   handlePinterestTokenProfile,
   handleOAuthStatus,
+  handlePollOAuthResult,
+  handleConsumeOAuthResult,
   handleSocialOAuthUrl,
   handleSocialOAuthCallback,
   handleGetSubscription,
@@ -36,12 +40,20 @@ import {
   handleAdminBillingInspect,
   handleAdminBillingReconcile,
   handleDiscoverProfiles,
+  handleSeoMeOverview,
+  handleSeoMeValidate,
+  handleSeoMeInspect,
+  handleSeoMeSubmit,
   handleSeoAdminOverview,
   handleSeoAdminRegenerate,
   handleSeoAdminValidate,
   handleSeoAdminInspect,
   handleSeoAdminModerateBackground,
   handleSeoAdminBingStats,
+  handleSeoAdminGetGscConfig,
+  handleSeoAdminSaveGscConfig,
+  handleSeoAdminDeleteGscConfig,
+  handleSeoAdminTestGsc,
   handleBlueskyProfile,
   handleBlueskyFeed,
   handleBlueskyPost,
@@ -156,10 +168,18 @@ async function dispatchNode(action: string, req: any, res: any) {
       return handleYouTubeShowcase(req, res);
     case 'embed':
       return handleSocialEmbedLookup(req, res);
+    case 'epidemic-search':
+      return handleEpidemicSearch(req, res);
+    case 'epidemic-stream':
+      return handleEpidemicStream(req, res);
     case 'pinterest-me':
       return handlePinterestTokenProfile(req, res);
     case 'oauth-status':
       return handleOAuthStatus(req, res);
+    case 'oauth-poll':
+      return handlePollOAuthResult(req, res);
+    case 'oauth-result':
+      return handleConsumeOAuthResult(req, res);
     case 'oauth-youtube-url':
       return handleYouTubeOAuthUrl(req, res);
     case 'oauth-youtube-callback':
@@ -192,6 +212,14 @@ async function dispatchNode(action: string, req: any, res: any) {
       return handleAdminBillingReconcile(req, res);
     case 'discover':
       return handleDiscoverProfiles(req, res);
+    case 'seo-me-overview':
+      return handleSeoMeOverview(req, res);
+    case 'seo-me-validate':
+      return handleSeoMeValidate(req, res);
+    case 'seo-me-inspect':
+      return handleSeoMeInspect(req, res);
+    case 'seo-me-submit':
+      return handleSeoMeSubmit(req, res);
     case 'seo-overview':
       return handleSeoAdminOverview(req, res);
     case 'seo-regenerate':
@@ -204,6 +232,12 @@ async function dispatchNode(action: string, req: any, res: any) {
       return handleSeoAdminModerateBackground(req, res);
     case 'seo-bing-stats':
       return handleSeoAdminBingStats(req, res);
+    case 'seo-gsc-config':
+      if (method === 'POST') return handleSeoAdminSaveGscConfig(req, res);
+      if (method === 'DELETE') return handleSeoAdminDeleteGscConfig(req, res);
+      return handleSeoAdminGetGscConfig(req, res);
+    case 'seo-gsc-test':
+      return handleSeoAdminTestGsc(req, res);
     case 'indexnow-key': {
       const requestedKey = String(req.query?.key || '').trim();
       const configuredKey = await getOrCreateIndexNowKey().catch(() => null);

@@ -1,16 +1,17 @@
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
-import { getSiteOrigin } from './_lib/env.ts';
+import { getCanonicalSiteOrigin, getSiteOrigin } from './_lib/env.ts';
 import { classifySegment, normalizeUsername } from './_lib/usernames.ts';
 import { escapeHtml, injectHead, injectRootSsr } from './_lib/html.ts';
 import { loadPublicPage, type PublicPageServerData } from './_lib/publicPage.ts';
 import { dbGetRedirectTarget } from './_lib/azureSql.ts';
-import { ogImageAddress } from './_lib/site.ts';
+import { ogImageAddress, pageAddress } from './_lib/site.ts';
+import { getPublicSiteSeoConfig } from '../src/lib/siteSeo.ts';
 import {
   buildAboutSsrHtml,
-  buildDiscoverSsrHtml,
-  buildFaqHeadJsonLd,
+  buildDiscoverSsrData,
   buildFaqSsrHtml,
+  buildInfoPageStructuredData,
   buildLandingSsrHtml,
   buildLegalSsrHtml,
   buildMainDomainHeadTags,
@@ -23,49 +24,46 @@ import {
 
 const PRIVATE_ROUTE_LABELS: Record<string, string> = {
   login: 'Log in',
+  'login/sso-callback': 'Signing in',
   signup: 'Create your account',
+  'signup/sso-callback': 'Completing sign up',
   'sso-callback': 'Signing in',
   dashboard: 'Dashboard',
+  'dashboard/profiles': 'Profiles | Dashboard',
+  'dashboard/appearance': 'Appearance | Dashboard',
+  'dashboard/appearance/vibe': 'Vibes | Appearance',
+  'dashboard/appearance/background': 'Backgrounds | Appearance',
+  'dashboard/appearance/typography': 'Typography | Appearance',
+  'dashboard/appearance/buttons': 'Buttons | Appearance',
+  'dashboard/appearance/layout': 'Layout | Appearance',
+  'dashboard/contacts': 'Contacts | Dashboard',
+  'dashboard/analytics': 'Analytics | Dashboard',
+  'dashboard/settings': 'Settings | Dashboard',
   onboarding: 'Welcome',
   account: 'Account',
   admin: 'Admin',
+  'admin/seo': 'SEO Health & Search Console',
   seo: 'SEO Admin',
 };
 
-const PUBLIC_INFO_META: Record<string, { title: string; description: string }> = {
-  about: {
-    title: 'About Iveo – Personal Link Pages for Creators | Iveo',
-    description: 'Learn how Iveo gives creators, musicians, writers, and small businesses one fast, calm link page without clutter or tracking.',
-  },
-  faq: {
-    title: 'Frequently Asked Questions | Iveo',
-    description: 'Answers to common questions about Iveo free and Pro plans, analytics, embeds, custom usernames, and privacy.',
-  },
-  discover: {
-    title: 'Discover Creators & Public Profiles | Iveo',
-    description: 'Browse creators, designers, musicians, and builders on Iveo. Explore curated link pages and projects across iveo.site.',
-  },
-  pricing: {
-    title: 'Pricing – Free & Pro Plans | Iveo',
-    description: 'Start free with unlimited links and custom vibes, or upgrade to Iveo Pro for custom fonts, advanced analytics, business cards, and SEO tools.',
-  },
-  privacy: {
-    title: 'Privacy Policy | Iveo',
-    description: 'Read how Iveo protects creator and visitor data, analytics privacy, and account ownership.',
-  },
-  terms: {
-    title: 'Terms of Service | Iveo',
-    description: 'Terms and acceptable use policies for Iveo personal pages and creator tools.',
-  },
-  legal: {
-    title: 'Legal Information | Iveo',
-    description: 'Legal notices, ownership, and compliance details for Iveo (iveo.site).',
-  },
-  report: {
-    title: 'Report a Page | Iveo',
-    description: 'Report a suspicious, impersonating, or policy-violating Iveo profile page for Trust & Safety review.',
-  },
-};
+function resolvePrivateRouteLabel(cleanFull: string, firstSegment: string): string {
+  if (PRIVATE_ROUTE_LABELS[cleanFull]) {
+    return PRIVATE_ROUTE_LABELS[cleanFull];
+  }
+  if (cleanFull.startsWith('account/')) {
+    return 'Account';
+  }
+  if (cleanFull.startsWith('login/')) {
+    return 'Log in';
+  }
+  if (cleanFull.startsWith('signup/')) {
+    return 'Create your account';
+  }
+  if (cleanFull.startsWith('dashboard/')) {
+    return 'Dashboard';
+  }
+  return PRIVATE_ROUTE_LABELS[firstSegment] || 'Dashboard';
+}
 
 async function getShellTemplate(origin: string): Promise<{ template: string; isFallback: boolean }> {
   try {
@@ -179,7 +177,7 @@ export default async function handler(req: any, res?: any): Promise<Response | v
 export async function resolveSeoHeadForSegment(
   origin: string,
   rawSegment: string,
-  options?: { pageNum?: number }
+  options?: { pageNum?: number; searchQuery?: string }
 ): Promise<{
   tags: string;
   ssrBodyHtml: string;
@@ -189,7 +187,9 @@ export async function resolveSeoHeadForSegment(
   httpStatus: 200 | 404 | 301;
   redirectLocation?: string;
   xRobotsTag?: string;
+  canonicalUrl?: string;
 }> {
+  const canonicalOrigin = getCanonicalSiteOrigin();
   const cleanFull = (rawSegment || '').replace(/^\/+|\/+$/g, '').toLowerCase();
   const firstSegment = cleanFull.split('/')[0] || '';
 
@@ -221,6 +221,7 @@ export async function resolveSeoHeadForSegment(
       failed: false,
       foundProfile: false,
       httpStatus: 200,
+      canonicalUrl: `${canonicalOrigin}/`,
     };
   }
 
@@ -267,13 +268,14 @@ export async function resolveSeoHeadForSegment(
       foundProfile: true,
       httpStatus: decision.httpStatus,
       xRobotsTag: decision.indexable ? undefined : 'noindex, nofollow',
+      canonicalUrl: decision.indexable ? pageAddress(canonicalOrigin, pageData.username) : undefined,
     };
   }
 
   if (segmentKind === 'private') {
-    const routeLabel = PRIVATE_ROUTE_LABELS[firstSegment] || 'Dashboard';
+    const routeLabel = resolvePrivateRouteLabel(cleanFull, firstSegment);
     const title = `${routeLabel} | Iveo`;
-    const ogImg = ogImageAddress(origin);
+    const ogImg = ogImageAddress(origin, undefined, undefined, 'home');
     const tags = `<title>${escapeHtml(title)}</title>
     <meta name="description" content="${escapeHtml(MAIN_SEO_DESCRIPTION)}" />
     <meta name="robots" content="noindex, nofollow" />
@@ -294,60 +296,100 @@ export async function resolveSeoHeadForSegment(
 
   if (segmentKind === 'info') {
     const isReport = firstSegment === 'report';
-    const meta = PUBLIC_INFO_META[firstSegment] || {
-      title: MAIN_SEO_TITLE,
-      description: MAIN_SEO_DESCRIPTION,
-    };
     const pageNum = Math.max(1, Number(options?.pageNum || 1) || 1);
-    const canonical =
-      firstSegment === 'discover' && pageNum > 1
-        ? `https://iveo.site/discover?page=${pageNum}`
-        : `https://iveo.site/${firstSegment}`;
-    const ogImg = ogImageAddress(origin);
-    const ssrBodyHtml =
-      firstSegment === 'discover'
-        ? await buildDiscoverSsrHtml(origin, pageNum)
-        : firstSegment === 'about'
-          ? buildAboutSsrHtml(origin)
-          : firstSegment === 'faq'
-            ? buildFaqSsrHtml(origin)
-            : firstSegment === 'pricing'
-              ? buildPricingSsrHtml(origin)
-              : firstSegment === 'privacy' || firstSegment === 'terms' || firstSegment === 'legal'
-                ? buildLegalSsrHtml(origin, firstSegment)
-                : '';
-    const pageSuffix = firstSegment === 'discover' && pageNum > 1 ? ` (Page ${pageNum})` : '';
-    const resolvedTitle =
-      pageSuffix && meta.title.includes(' | Iveo')
-        ? meta.title.replace(' | Iveo', `${pageSuffix} | Iveo`)
-        : `${meta.title}${pageSuffix}`;
-    const robotsDirective = isReport ? 'noindex, nofollow' : 'index, follow';
-    const faqSchema = firstSegment === 'faq' ? `\n    ${buildFaqHeadJsonLd()}` : '';
-    const tags = `<title>${escapeHtml(resolvedTitle)}</title>
-    <meta name="description" content="${escapeHtml(meta.description)}" />
+    const searchQuery = String(options?.searchQuery || '').trim();
+    const isDiscoverSearch = firstSegment === 'discover' && searchQuery.length > 0;
+    const seoInfo = getPublicSiteSeoConfig(firstSegment, {
+      origin: canonicalOrigin,
+      pageNum: isDiscoverSearch ? 1 : pageNum,
+    });
+
+    const canonical = seoInfo.canonical;
+    const ogImg = ogImageAddress(origin, undefined, undefined, seoInfo.config.ogPageParam || firstSegment);
+
+    let ssrBodyHtml = '';
+    let discoverProfiles: Array<{ username: string; displayName: string }> | undefined;
+    let paginationLinks = '';
+
+    if (firstSegment === 'discover') {
+      const discoverData = await buildDiscoverSsrData(origin, isDiscoverSearch ? 1 : pageNum);
+      ssrBodyHtml = discoverData.ssrBodyHtml;
+      discoverProfiles = discoverData.eligible;
+      if (!isDiscoverSearch) {
+        const navParts: string[] = [];
+        if (discoverData.safePage > 1) {
+          const prevHref =
+            discoverData.safePage === 2
+              ? `${canonicalOrigin}/discover`
+              : `${canonicalOrigin}/discover?page=${discoverData.safePage - 1}`;
+          navParts.push(`<link rel="prev" href="${escapeHtml(prevHref)}" />`);
+        }
+        if (discoverData.safePage < discoverData.totalPages) {
+          navParts.push(
+            `<link rel="next" href="${escapeHtml(`${canonicalOrigin}/discover?page=${discoverData.safePage + 1}`)}" />`
+          );
+        }
+        paginationLinks = navParts.length > 0 ? `\n    ${navParts.join('\n    ')}` : '';
+      }
+    } else if (firstSegment === 'about') {
+      ssrBodyHtml = buildAboutSsrHtml(origin);
+    } else if (firstSegment === 'faq') {
+      ssrBodyHtml = buildFaqSsrHtml(origin);
+    } else if (firstSegment === 'pricing') {
+      ssrBodyHtml = buildPricingSsrHtml(origin);
+    } else if (firstSegment === 'privacy' || firstSegment === 'terms' || firstSegment === 'legal') {
+      ssrBodyHtml = buildLegalSsrHtml(origin, firstSegment);
+    }
+
+    const robotsDirective = isReport
+      ? 'noindex, nofollow'
+      : isDiscoverSearch
+        ? 'noindex, follow'
+        : seoInfo.config.robots;
+
+    const structuredDataTags = isReport
+      ? ''
+      : buildInfoPageStructuredData(
+          firstSegment,
+          canonical,
+          seoInfo.title,
+          seoInfo.description,
+          canonicalOrigin,
+          discoverProfiles
+        );
+
+    const tags = `<title>${escapeHtml(seoInfo.title)}</title>
+    <meta name="description" content="${escapeHtml(seoInfo.description)}" />
     <meta name="robots" content="${robotsDirective}" />
-    <link rel="canonical" href="${escapeHtml(canonical)}" />
+    <link rel="canonical" href="${escapeHtml(canonical)}" />${paginationLinks}
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="en_US" />
     <meta property="og:site_name" content="Iveo" />
-    <meta property="og:title" content="${escapeHtml(resolvedTitle)}" />
-    <meta property="og:description" content="${escapeHtml(meta.description)}" />
+    <meta property="og:title" content="${escapeHtml(seoInfo.title)}" />
+    <meta property="og:description" content="${escapeHtml(seoInfo.description)}" />
     <meta property="og:url" content="${escapeHtml(canonical)}" />
     <meta property="og:image" content="${escapeHtml(ogImg)}" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
     <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:alt" content="${escapeHtml(seoInfo.config.ogImageAlt)}" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:site" content="@iveosite" />
-    <meta name="twitter:title" content="${escapeHtml(resolvedTitle)}" />
-    <meta name="twitter:description" content="${escapeHtml(meta.description)}" />
-    <meta name="twitter:image" content="${escapeHtml(ogImg)}" />${faqSchema}`;
+    <meta name="twitter:title" content="${escapeHtml(seoInfo.title)}" />
+    <meta name="twitter:description" content="${escapeHtml(seoInfo.description)}" />
+    <meta name="twitter:image" content="${escapeHtml(ogImg)}" />${
+      structuredDataTags ? `\n    ${structuredDataTags}` : ''
+    }`;
+
     return {
       tags,
       ssrBodyHtml,
-      cacheControl: isReport ? 'no-store' : 'public, s-maxage=300, stale-while-revalidate=3600',
+      cacheControl: isReport || isDiscoverSearch ? 'no-store' : 'public, s-maxage=300, stale-while-revalidate=3600',
       failed,
       foundProfile: false,
       httpStatus: 200,
-      xRobotsTag: isReport ? 'noindex, nofollow' : undefined,
+      xRobotsTag: isReport ? 'noindex, nofollow' : isDiscoverSearch ? 'noindex, follow' : undefined,
+      canonicalUrl: isReport ? undefined : canonical,
     };
   }
 
@@ -375,9 +417,11 @@ async function handleRequest(request: Request, isHead: boolean): Promise<Respons
         ? ''
         : url.pathname;
   const pageParam = parseInt(url.searchParams.get('page') || '1', 10);
+  const searchQuery = url.searchParams.get('q') || '';
 
   const resolved = await resolveSeoHeadForSegment(origin, rawSegment, {
     pageNum: Number.isFinite(pageParam) && pageParam > 0 ? pageParam : 1,
+    searchQuery,
   });
   if (resolved.httpStatus === 301 && resolved.redirectLocation) {
     return new Response(null, {
@@ -403,6 +447,9 @@ async function handleRequest(request: Request, isHead: boolean): Promise<Respons
   };
   if (resolved.xRobotsTag) {
     responseHeaders['X-Robots-Tag'] = resolved.xRobotsTag;
+  }
+  if (resolved.canonicalUrl && !resolved.xRobotsTag) {
+    responseHeaders['Link'] = `<${resolved.canonicalUrl}>; rel="canonical"`;
   }
 
   return new Response(isHead ? null : finalHtml, {

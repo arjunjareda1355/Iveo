@@ -4,16 +4,17 @@ import { Logo } from '../components/ui/Logo';
 import { Button } from '../components/ui/Button';
 import { Container } from '../components/ui/Container';
 import { usePageMeta } from '../hooks/usePageMeta';
+import { getPublicSiteSeoConfig } from '../lib/siteSeo';
 import { SITE_ORIGIN } from '../lib/site';
 import { copy } from '../content/copy';
 
 export const AboutPage: React.FC = () => {
+  const seo = getPublicSiteSeoConfig('about', { origin: SITE_ORIGIN });
   usePageMeta({
-    title: 'About Iveo – Personal Link Pages for Creators | Iveo',
-    description:
-      'Learn how Iveo gives creators, musicians, writers, and small businesses one fast, calm link page without clutter or tracking.',
-    canonical: `${SITE_ORIGIN}/about`,
-    robots: 'index, follow',
+    title: seo.title,
+    description: seo.description,
+    canonical: seo.canonical,
+    robots: seo.config.robots,
   });
 
   return (
@@ -58,7 +59,7 @@ export const AboutPage: React.FC = () => {
             </div>
 
             <h1 className="text-[32px] font-semibold text-ink leading-tight tracking-tight">
-              One calm home for your links
+              The 2027 new link in bio built for calm, fast creator identity
             </h1>
 
             <p className="mt-3 text-[16px] text-muted leading-relaxed">

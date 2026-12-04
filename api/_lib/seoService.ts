@@ -20,10 +20,14 @@ import {
   buildProfileSeoDescription as buildSharedProfileSeoDescription,
   buildProfileSeoTitle as buildSharedProfileSeoTitle,
 } from '../../src/lib/seoMeta.ts';
+import {
+  MAIN_SEO_DESCRIPTION,
+  MAIN_SEO_TITLE,
+  SITE_SEO_PAGES,
+  STATIC_SEO_LASTMOD,
+} from '../../src/lib/siteSeo.ts';
 
-export const MAIN_SEO_TITLE = 'Iveo – One Link for Everything You Create';
-export const MAIN_SEO_DESCRIPTION =
-  'Create your personal space with Iveo. Share your social links, websites, projects and everything you create through one beautiful, customizable profile.';
+export { MAIN_SEO_TITLE, MAIN_SEO_DESCRIPTION };
 
 export const DEFAULT_SITEMAP_PAGE_SIZE = 50000;
 
@@ -415,11 +419,126 @@ export function buildVerificationMetaTags(): string {
   return lines.join('\n    ');
 }
 
+export function buildPageBreadcrumbJsonLd(
+  items: Array<{ name: string; url: string }>
+): string {
+  const jsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: items.map((item, idx) => ({
+      '@type': 'ListItem',
+      position: idx + 1,
+      name: item.name,
+      item: item.url,
+    })),
+  };
+  return `<script type="application/ld+json">${safeJsonLd(jsonLd)}</script>`;
+}
+
+export function buildInfoPageStructuredData(
+  slug: string,
+  canonicalUrl: string,
+  title: string,
+  description: string,
+  canonicalOrigin: string,
+  discoverProfiles?: Array<{ username: string; displayName: string }>
+): string {
+  const cleanOrigin = canonicalOrigin.replace(/\/+$/, '');
+  const config = SITE_SEO_PAGES[slug as keyof typeof SITE_SEO_PAGES];
+  const label = config?.breadcrumbLabel || slug;
+
+  const scripts: string[] = [];
+
+  const webPageJsonLd: Record<string, unknown> = {
+    '@context': 'https://schema.org',
+    '@type': slug === 'discover' ? 'CollectionPage' : 'WebPage',
+    name: title,
+    description,
+    url: canonicalUrl,
+    inLanguage: 'en',
+    isPartOf: {
+      '@type': 'WebSite',
+      name: 'Iveo',
+      url: `${cleanOrigin}/`,
+    },
+  };
+  if (config?.keywords?.length) {
+    webPageJsonLd.keywords = config.keywords.join(', ');
+  }
+  scripts.push(`<script type="application/ld+json">${safeJsonLd(webPageJsonLd)}</script>`);
+
+  scripts.push(
+    buildPageBreadcrumbJsonLd([
+      { name: 'Home', url: `${cleanOrigin}/` },
+      { name: label, url: canonicalUrl },
+    ])
+  );
+
+  if (slug === 'pricing') {
+    const pricingAppJsonLd = {
+      '@context': 'https://schema.org',
+      '@type': 'SoftwareApplication',
+      name: 'Iveo – Link in Bio Platform',
+      applicationCategory: 'BusinessApplication',
+      operatingSystem: 'All',
+      url: canonicalUrl,
+      description,
+      offers: [
+        {
+          '@type': 'Offer',
+          name: 'Iveo Free Plan',
+          price: '0',
+          priceCurrency: 'USD',
+          description: 'Unlimited links, 15 showcase blocks, 6 vibes, QR code studio, and digital business card export.',
+        },
+        {
+          '@type': 'Offer',
+          name: 'Iveo Pro Monthly',
+          price: '6',
+          priceCurrency: 'USD',
+          description: 'All 12 vibes, 19 fonts, embeds, scheduling, password links, signup forms, and advanced analytics.',
+        },
+        {
+          '@type': 'Offer',
+          name: 'Iveo Pro Yearly',
+          price: '60',
+          priceCurrency: 'USD',
+          description: 'Annual Iveo Pro plan with two months free.',
+        },
+      ],
+    };
+    scripts.push(`<script type="application/ld+json">${safeJsonLd(pricingAppJsonLd)}</script>`);
+  }
+
+  if (slug === 'discover' && Array.isArray(discoverProfiles) && discoverProfiles.length > 0) {
+    const directoryListJsonLd = {
+      '@context': 'https://schema.org',
+      '@type': 'ItemList',
+      name: 'Featured Iveo Creator Link in Bio Pages',
+      numberOfItems: Math.min(discoverProfiles.length, 24),
+      itemListElement: discoverProfiles.slice(0, 24).map((p, idx) => ({
+        '@type': 'ListItem',
+        position: idx + 1,
+        name: `${p.displayName || `@${p.username}`} (@${p.username})`,
+        url: `${cleanOrigin}/@${encodeURIComponent(p.username.replace(/^@+/, ''))}`,
+      })),
+    };
+    scripts.push(`<script type="application/ld+json">${safeJsonLd(directoryListJsonLd)}</script>`);
+  }
+
+  if (slug === 'faq') {
+    scripts.push(buildFaqHeadJsonLd());
+  }
+
+  return scripts.join('\n    ');
+}
+
 export function buildMainDomainHeadTags(requestOrigin?: string): string {
   const canonicalOrigin = getCanonicalSiteOrigin();
   const assetOrigin = requestOrigin || canonicalOrigin;
   const canonicalUrl = `${canonicalOrigin}/`;
-  const ogImg = ogImageAddress(assetOrigin);
+  const homeMeta = SITE_SEO_PAGES.home;
+  const ogImg = ogImageAddress(assetOrigin, undefined, undefined, 'home');
   const verifications = buildVerificationMetaTags();
 
   const orgJsonLd = {
@@ -450,6 +569,40 @@ export function buildMainDomainHeadTags(requestOrigin?: string): string {
     },
   };
 
+  const webAppJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'WebApplication',
+    name: 'Iveo – Best Link in Bio Platform (2027)',
+    applicationCategory: 'BusinessApplication',
+    operatingSystem: 'All',
+    browserRequirements: 'Requires JavaScript and modern web browser',
+    url: canonicalUrl,
+    description: MAIN_SEO_DESCRIPTION,
+    keywords: homeMeta.keywords.join(', '),
+    featureList: [
+      'Unlimited links, headers, and dividers',
+      '15+ creator showcase blocks including YouTube, Spotify, SoundCloud, Bluesky, and Epidemic Sound embeds',
+      'Custom QR code studio and HD digital business card export',
+      'Privacy-first analytics without tracking cookies',
+      'Link scheduling, password protection, and email/phone signup blocks',
+      'Automatic SEO metadata, Open Graph cards, and XML sitemaps',
+    ],
+    offers: [
+      {
+        '@type': 'Offer',
+        name: 'Free Plan',
+        price: '0',
+        priceCurrency: 'USD',
+      },
+      {
+        '@type': 'Offer',
+        name: 'Pro Plan',
+        price: '5',
+        priceCurrency: 'USD',
+      },
+    ],
+  };
+
   return `<title>${escapeHtml(MAIN_SEO_TITLE)}</title>
     <meta name="description" content="${escapeHtml(MAIN_SEO_DESCRIPTION)}" />
     <meta name="robots" content="index, follow" />
@@ -465,14 +618,15 @@ export function buildMainDomainHeadTags(requestOrigin?: string): string {
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:type" content="image/png" />
-    <meta property="og:image:alt" content="Iveo – One Link for Everything You Create" />
+    <meta property="og:image:alt" content="${escapeHtml(homeMeta.ogImageAlt)}" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:site" content="@iveosite" />
     <meta name="twitter:title" content="${escapeHtml(MAIN_SEO_TITLE)}" />
     <meta name="twitter:description" content="${escapeHtml(MAIN_SEO_DESCRIPTION)}" />
     <meta name="twitter:image" content="${escapeHtml(ogImg)}" />
     <script type="application/ld+json">${safeJsonLd(orgJsonLd)}</script>
-    <script type="application/ld+json">${safeJsonLd(websiteJsonLd)}</script>`;
+    <script type="application/ld+json">${safeJsonLd(websiteJsonLd)}</script>
+    <script type="application/ld+json">${safeJsonLd(webAppJsonLd)}</script>`;
 }
 
 export function buildFaqHeadJsonLd(): string {
@@ -518,6 +672,7 @@ export function buildLandingSsrHtml(requestOrigin?: string): string {
       </nav>
     </header>
     <section style="padding:48px 0 32px;">
+      <p style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#666666;margin:0 0 12px;">${escapeHtml(copy.hero.eyebrow)}</p>
       <h1 style="font-size:40px;line-height:1.15;margin:0 0 16px;">${escapeHtml(copy.hero.headingPart1)} ${escapeHtml(copy.hero.headingPart2)} ${escapeHtml(copy.hero.headingAccent)}</h1>
       <p style="font-size:18px;line-height:1.6;color:#444444;max-width:640px;">${escapeHtml(copy.hero.lead)}</p>
       <p style="margin-top:20px;"><a href="${escapeHtml(base)}/signup" style="display:inline-block;padding:12px 20px;background:#111111;color:#ffffff;text-decoration:none;border-radius:10px;">Claim your iveo.site/@username</a></p>
@@ -559,7 +714,7 @@ export function buildAboutSsrHtml(requestOrigin?: string): string {
     .map((p) => `<li><strong>${escapeHtml(p.title)}</strong>: ${escapeHtml(p.body)}</li>`)
     .join('');
   return `<main id="iveo-ssr-about" style="max-width:760px;margin:48px auto;padding:24px;font-family:Inter,system-ui,sans-serif;color:#111111;">
-    <h1>About Iveo</h1>
+    <h1>The 2027 new link in bio built for calm, fast creator identity</h1>
     <p>${escapeHtml(copy.hero.lead)}</p>
     <section>
       <h2>${escapeHtml(copy.principles.heading)}</h2>
@@ -810,6 +965,16 @@ export async function buildProfileSeoPayload(
     links: bootstrapLinks,
   };
 
+  const profileBreadcrumbsJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Home', item: `${canonicalOrigin}/` },
+      { '@type': 'ListItem', position: 2, name: 'Discover', item: `${canonicalOrigin}/discover` },
+      { '@type': 'ListItem', position: 3, name: `@${page.username}`, item: canonical },
+    ],
+  };
+
   const headTags = `${ssrThemeTags}
     <title>${escapeHtml(pageTitle)}</title>
     <meta name="description" content="${escapeHtml(pageDescription)}" />
@@ -832,7 +997,8 @@ export async function buildProfileSeoPayload(
     <meta name="twitter:title" content="${escapeHtml(pageTitle)}" />
     <meta name="twitter:description" content="${escapeHtml(pageDescription)}" />
     <meta name="twitter:image" content="${escapeHtml(ogImg)}" />
-    <script id="iveo-profile-jsonld" type="application/ld+json">${safeJsonLd(profilePageJsonLd)}</script>${
+    <script id="iveo-profile-jsonld" type="application/ld+json">${safeJsonLd(profilePageJsonLd)}</script>
+    <script type="application/ld+json">${safeJsonLd(profileBreadcrumbsJsonLd)}</script>${
     linkListJsonLd
       ? `\n    <script id="iveo-profile-links-jsonld" type="application/ld+json">${safeJsonLd(linkListJsonLd)}</script>`
       : ''
@@ -913,7 +1079,15 @@ export async function buildProfileSeoPayload(
   return { headTags, ssrBodyHtml, decision };
 }
 
-export async function buildDiscoverSsrHtml(requestOrigin: string, pageNum: number = 1): Promise<string> {
+export async function buildDiscoverSsrData(
+  requestOrigin: string,
+  pageNum: number = 1
+): Promise<{
+  ssrBodyHtml: string;
+  eligible: Array<{ username: string; displayName: string }>;
+  totalPages: number;
+  safePage: number;
+}> {
   const canonicalOrigin = getCanonicalSiteOrigin();
   const profiles = await getAllUnifiedProfiles();
   const allEligible = profiles.filter((p) => evaluateProfileIndexability(p).indexable);
@@ -939,13 +1113,25 @@ export async function buildDiscoverSsrHtml(requestOrigin: string, pageNum: numbe
     navLinks.push(`<a href="/discover?page=${safePage + 1}" rel="next">Next page</a>`);
   }
 
-  return `<main id="iveo-ssr-discover" style="max-width:860px;margin:48px auto;padding:24px;font-family:system-ui,sans-serif;">
-    <h1>Discover Creators on Iveo</h1>
-    <p>Explore public creator profiles, digital portfolios, and link pages hosted on Iveo.</p>
+  const ssrBodyHtml = `<main id="iveo-ssr-discover" style="max-width:860px;margin:48px auto;padding:24px;font-family:system-ui,sans-serif;">
+    <h1>Discover Top Creators on Iveo</h1>
+    <p>Explore public creator profiles, digital portfolios, and 2027 link in bio pages hosted on Iveo.</p>
     <ul>${items}</ul>
     ${navLinks.length > 0 ? `<nav aria-label="Pagination">${navLinks.join(' · ')}</nav>` : ''}
-    <footer><a href="${escapeHtml(canonicalOrigin)}/">Back to Iveo home</a></footer>
+    <footer><a href="${escapeHtml(canonicalOrigin)}/">Back to Iveo home</a> · <a href="${escapeHtml(canonicalOrigin)}/about">About</a> · <a href="${escapeHtml(canonicalOrigin)}/pricing">Pricing</a></footer>
   </main>`;
+
+  return {
+    ssrBodyHtml,
+    eligible: eligible.map((p) => ({ username: p.username, displayName: p.displayName })),
+    totalPages,
+    safePage,
+  };
+}
+
+export async function buildDiscoverSsrHtml(requestOrigin: string, pageNum: number = 1): Promise<string> {
+  const { ssrBodyHtml } = await buildDiscoverSsrData(requestOrigin, pageNum);
+  return ssrBodyHtml;
 }
 
 export function buildNotFoundProfileResult(origin: string, cleanSegment: string): {
@@ -1001,22 +1187,24 @@ const INDEXABLE_STATIC_PATHS = ['about', 'faq', 'discover', 'pricing', 'privacy'
 
 export async function collectStaticSitemapEntries(origin: string): Promise<SitemapEntry[]> {
   const cleanOrigin = ensureHttpsOrigin(origin);
-  const today = new Date().toISOString().split('T')[0];
   const entries = new Map<string, SitemapEntry>();
 
   entries.set(`${cleanOrigin}/`, {
     loc: `${cleanOrigin}/`,
-    lastmod: today,
-    changefreq: 'daily',
-    priority: '1.0',
+    lastmod: STATIC_SEO_LASTMOD,
+    changefreq: SITE_SEO_PAGES.home.sitemapChangefreq || 'daily',
+    priority: SITE_SEO_PAGES.home.sitemapPriority || '1.0',
   });
 
   for (const staticPath of INDEXABLE_STATIC_PATHS) {
+    const meta = SITE_SEO_PAGES[staticPath];
     entries.set(`${cleanOrigin}/${staticPath}`, {
       loc: `${cleanOrigin}/${staticPath}`,
-      lastmod: today,
-      changefreq: 'weekly',
-      priority: staticPath === 'discover' ? '0.9' : staticPath === 'about' || staticPath === 'faq' || staticPath === 'pricing' ? '0.8' : '0.5',
+      lastmod: STATIC_SEO_LASTMOD,
+      changefreq: meta?.sitemapChangefreq || 'weekly',
+      priority:
+        meta?.sitemapPriority ||
+        (staticPath === 'discover' ? '0.9' : staticPath === 'about' || staticPath === 'faq' || staticPath === 'pricing' ? '0.8' : '0.5'),
     });
   }
 
@@ -1137,19 +1325,23 @@ export async function generateSitemapXml(
 
   const escXml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const today = new Date().toISOString().split('T')[0];
+  const newestProfileLastmod = profileResult.entries.reduce(
+    (latest, entry) => (entry.lastmod > latest ? entry.lastmod : latest),
+    profileResult.entries[0]?.lastmod || today
+  );
 
   const childSitemaps: string[] = [
-    `  <sitemap>\n    <loc>${escXml(`${cleanOrigin}/sitemap-pages.xml`)}</loc>\n    <lastmod>${today}</lastmod>\n  </sitemap>`,
+    `  <sitemap>\n    <loc>${escXml(`${cleanOrigin}/sitemap-pages.xml`)}</loc>\n    <lastmod>${STATIC_SEO_LASTMOD}</lastmod>\n  </sitemap>`,
   ];
 
   if (profilePages === 1) {
     childSitemaps.push(
-      `  <sitemap>\n    <loc>${escXml(`${cleanOrigin}/sitemap-profiles.xml`)}</loc>\n    <lastmod>${today}</lastmod>\n  </sitemap>`
+      `  <sitemap>\n    <loc>${escXml(`${cleanOrigin}/sitemap-profiles.xml`)}</loc>\n    <lastmod>${escXml(newestProfileLastmod)}</lastmod>\n  </sitemap>`
     );
   } else {
     for (let i = 1; i <= profilePages; i += 1) {
       childSitemaps.push(
-        `  <sitemap>\n    <loc>${escXml(`${cleanOrigin}/sitemap-profiles-${i}.xml`)}</loc>\n    <lastmod>${today}</lastmod>\n  </sitemap>`
+        `  <sitemap>\n    <loc>${escXml(`${cleanOrigin}/sitemap-profiles-${i}.xml`)}</loc>\n    <lastmod>${escXml(newestProfileLastmod)}</lastmod>\n  </sitemap>`
       );
     }
   }
@@ -1402,6 +1594,28 @@ export async function getSeoHealthReport(
   return {
     generatedAt: new Date().toISOString(),
     canonicalDomain: getCanonicalSiteOrigin(),
+    siteSeo: {
+      indexablePages: Object.values(SITE_SEO_PAGES)
+        .filter((p) => p.robots === 'index, follow')
+        .map((p) => ({
+          slug: p.slug,
+          path: p.path,
+          title: p.title,
+          keywords: p.keywords,
+        })),
+      structuredDataTypes: [
+        'Organization',
+        'WebSite',
+        'WebApplication',
+        'SoftwareApplication',
+        'CollectionPage',
+        'FAQPage',
+        'BreadcrumbList',
+        'ProfilePage',
+        'Person',
+        'ItemList',
+      ],
+    },
     metrics: {
       totalProfiles: allProfiles.length,
       indexableProfiles: indexableCount,

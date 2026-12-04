@@ -8,6 +8,7 @@ import { normalizeUsername } from './_lib/usernames.ts';
 import { loadPublicPage, isAllowedAvatarHost } from './_lib/publicPage.ts';
 import { getServerVibe } from './_lib/vibes.ts';
 import { truncate } from './_lib/html.ts';
+import { SITE_SEO_PAGES, type PublicSiteSeoSlug } from '../src/lib/siteSeo.ts';
 
 const OG_WIDTH = 1200;
 const OG_HEIGHT = 630;
@@ -136,7 +137,82 @@ async function fetchAvatarAsDataUrl(avatarUrl: string | null, username?: string)
   }
 }
 
-function renderGenericCard(): Promise<Response> {
+const SITE_OG_COPY: Record<
+  string,
+  { eyebrow: string; headline: string; subtitle: string; bg: string; fg: string; muted: string; accent: string }
+> = {
+  home: {
+    eyebrow: '2027 EDITION - LINK IN BIO',
+    headline: 'Best Link in Bio for Creators & Brands.',
+    subtitle: 'Unlimited links, embeds, QR cards, and privacy-first analytics - free forever.',
+    bg: '#FAFAFA',
+    fg: '#0A0A0A',
+    muted: '#525252',
+    accent: '#E5E5E5',
+  },
+  about: {
+    eyebrow: 'ABOUT IVEO',
+    headline: 'The 2027 new link in bio built for calm identity.',
+    subtitle: 'Designed without clutter, tracking cookies, or paywalled essentials.',
+    bg: '#FAFAFA',
+    fg: '#0A0A0A',
+    muted: '#525252',
+    accent: '#E5E5E5',
+  },
+  faq: {
+    eyebrow: 'FREQUENTLY ASKED QUESTIONS',
+    headline: 'Everything about Iveo plans & features.',
+    subtitle: 'Free forever essentials, custom handles, analytics privacy, and Pro tools.',
+    bg: '#FAFAFA',
+    fg: '#0A0A0A',
+    muted: '#525252',
+    accent: '#E5E5E5',
+  },
+  pricing: {
+    eyebrow: 'SIMPLE PRICING',
+    headline: 'Free forever for links. Pro when you grow.',
+    subtitle: 'Start free with unlimited links and QR codes, or unlock custom fonts & analytics.',
+    bg: '#0A0A0A',
+    fg: '#FAFAFA',
+    muted: '#A3A3A3',
+    accent: '#262626',
+  },
+  discover: {
+    eyebrow: 'CREATOR DIRECTORY',
+    headline: 'Discover Creators & Link Pages on Iveo.',
+    subtitle: 'Browse designers, musicians, writers, and independent brands worldwide.',
+    bg: '#FAFAFA',
+    fg: '#0A0A0A',
+    muted: '#525252',
+    accent: '#E5E5E5',
+  },
+  privacy: {
+    eyebrow: 'PRIVACY POLICY',
+    headline: 'Built privacy-first from day one.',
+    subtitle: 'Cookie-free visitor analytics, encrypted tokens, and instant data export.',
+    bg: '#FAFAFA',
+    fg: '#0A0A0A',
+    muted: '#525252',
+    accent: '#E5E5E5',
+  },
+  terms: {
+    eyebrow: 'TERMS OF SERVICE',
+    headline: 'Clear, transparent creator terms.',
+    subtitle: 'Community standards, handle policies, and platform guidelines for Iveo.',
+    bg: '#FAFAFA',
+    fg: '#0A0A0A',
+    muted: '#525252',
+    accent: '#E5E5E5',
+  },
+};
+
+function renderSitePageCard(pageParam: string | null, host: string): Promise<Response> {
+  const slug = String(pageParam || 'home').toLowerCase().trim();
+  const card = SITE_OG_COPY[slug] || SITE_OG_COPY.home;
+  const pageConfig = SITE_SEO_PAGES[slug as PublicSiteSeoSlug];
+  const pathSuffix = pageConfig && pageConfig.path !== '/' ? pageConfig.path : '';
+  const safeSubtitle = truncate(isRenderableLatin(card.subtitle) ? card.subtitle : SITE_OG_COPY.home.subtitle, 120);
+
   const rootElement: any = {
     type: 'div',
     key: null,
@@ -144,12 +220,11 @@ function renderGenericCard(): Promise<Response> {
       style: {
         display: 'flex',
         flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
+        justifyContent: 'space-between',
         width: '100%',
         height: '100%',
-        backgroundColor: '#FAFAFA',
-        padding: '48px',
+        backgroundColor: card.bg,
+        padding: '72px',
         fontFamily: 'Geist',
       },
       children: [
@@ -157,25 +232,90 @@ function renderGenericCard(): Promise<Response> {
           type: 'div',
           props: {
             style: {
-              fontSize: 168,
-              fontWeight: 700,
-              color: '#0A0A0A',
-              letterSpacing: -6,
-              lineHeight: 1,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '24px',
             },
-            children: 'iveo',
+            children: [
+              {
+                type: 'div',
+                props: {
+                  style: {
+                    display: 'flex',
+                    alignItems: 'center',
+                    fontSize: 22,
+                    fontWeight: 700,
+                    letterSpacing: 2,
+                    color: card.muted,
+                  },
+                  children: card.eyebrow,
+                },
+              },
+              {
+                type: 'div',
+                props: {
+                  style: {
+                    fontSize: 64,
+                    fontWeight: 700,
+                    color: card.fg,
+                    lineHeight: 1.12,
+                    letterSpacing: -2,
+                    maxWidth: '980px',
+                  },
+                  children: card.headline,
+                },
+              },
+              {
+                type: 'div',
+                props: {
+                  style: {
+                    fontSize: 32,
+                    color: card.muted,
+                    lineHeight: 1.38,
+                    maxWidth: '940px',
+                  },
+                  children: safeSubtitle,
+                },
+              },
+            ],
           },
         },
         {
           type: 'div',
           props: {
             style: {
-              fontSize: 44,
-              color: '#666666',
-              marginTop: 24,
-              lineHeight: 1.2,
+              display: 'flex',
+              flexDirection: 'row',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              width: '100%',
+              paddingTop: '28px',
+              borderTop: `2px solid ${card.accent}`,
             },
-            children: 'One link for everything you create.',
+            children: [
+              {
+                type: 'div',
+                props: {
+                  style: {
+                    fontSize: 28,
+                    color: card.muted,
+                  },
+                  children: `${host}${pathSuffix}`,
+                },
+              },
+              {
+                type: 'div',
+                props: {
+                  style: {
+                    fontSize: 48,
+                    fontWeight: 700,
+                    color: card.fg,
+                    letterSpacing: -2,
+                  },
+                  children: 'iveo',
+                },
+              },
+            ],
           },
         },
       ],
@@ -187,18 +327,19 @@ function renderGenericCard(): Promise<Response> {
 export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const rawUser = url.searchParams.get('u');
+  const rawPage = url.searchParams.get('page');
   const origin = getSiteOrigin(request);
   const host = new URL(origin).host;
 
   const username = normalizeUsername(rawUser);
   if (!username) {
-    return renderGenericCard();
+    return renderSitePageCard(rawPage, host);
   }
 
   try {
     const page = await loadPublicPage(username);
     if (!page) {
-      return renderGenericCard();
+      return renderSitePageCard(rawPage, host);
     }
 
     const vibe = getServerVibe(page.vibeId);
@@ -385,7 +526,7 @@ export async function GET(request: Request): Promise<Response> {
 
     return await renderElementToPngResponse(rootElement);
   } catch {
-    return await renderGenericCard();
+    return await renderSitePageCard(rawPage, host);
   }
 }
 

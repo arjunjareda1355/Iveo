@@ -30,10 +30,14 @@ export function pageAddress(origin: string, username: string): string {
 export function ogImageAddress(
   origin: string,
   username?: string,
-  v?: string
+  v?: string,
+  pageSlug?: string
 ): string {
   const cleanOrigin = normalizeHttpsOrigin(origin);
   if (!username) {
+    if (pageSlug && pageSlug.trim()) {
+      return `${cleanOrigin}/api/og?page=${encodeURIComponent(pageSlug.trim().toLowerCase())}`;
+    }
     return `${cleanOrigin}/api/og`;
   }
 

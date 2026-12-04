@@ -7,6 +7,7 @@ import { Container } from '../components/ui/Container';
 import { Footer } from '../components/sections/Footer';
 import { VerifiedTick } from '../components/ui/VerifiedTick';
 import { usePageMeta } from '../hooks/usePageMeta';
+import { getPublicSiteSeoConfig } from '../lib/siteSeo';
 import { SITE_ORIGIN } from '../lib/site';
 import { VIBES } from '../lib/vibes';
 
@@ -34,14 +35,16 @@ export const DiscoverPage: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const trimmedQuery = query.trim();
+  const seo = getPublicSiteSeoConfig('discover', {
+    origin: SITE_ORIGIN,
+    pageNum: trimmedQuery ? 1 : currentPage,
+  });
   usePageMeta({
-    title: currentPage > 1
-      ? `Discover Creators & Public Profiles (Page ${currentPage}) | Iveo`
-      : 'Discover Creators & Public Profiles | Iveo',
-    description:
-      'Explore public creator profiles, digital portfolios, and personal link pages built with Iveo.',
-    canonical: currentPage > 1 ? `${SITE_ORIGIN}/discover?page=${currentPage}` : `${SITE_ORIGIN}/discover`,
-    robots: 'index, follow',
+    title: seo.title,
+    description: seo.description,
+    canonical: trimmedQuery ? `${SITE_ORIGIN}/discover` : seo.canonical,
+    robots: trimmedQuery ? 'noindex, follow' : seo.config.robots,
   });
 
   useEffect(() => {

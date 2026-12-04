@@ -504,6 +504,28 @@ async function startServer() {
         return res.redirect(301, `https://iveo.site/@${candidate}${pathSuffix}${queryString}`);
       }
     }
+    if (
+      (req.method === 'GET' || req.method === 'HEAD') &&
+      req.path &&
+      req.path.length > 1 &&
+      req.path.endsWith('/') &&
+      !req.path.startsWith('/api/') &&
+      !req.path.startsWith('/callback') &&
+      !req.path.startsWith('/@vite') &&
+      !req.path.startsWith('/@react-refresh') &&
+      !req.path.startsWith('/@fs') &&
+      !req.path.startsWith('/@id') &&
+      !req.path.includes('.')
+    ) {
+      const trimmedPath = req.path.replace(/\/+$/, '') || '/';
+      const finalPath = trimmedPath.startsWith('/@')
+        ? `/@${trimmedPath.slice(2).toLowerCase()}`
+        : trimmedPath;
+      const queryString = req.originalUrl.includes('?')
+        ? req.originalUrl.slice(req.originalUrl.indexOf('?'))
+        : '';
+      return res.redirect(301, `${finalPath}${queryString}`);
+    }
     if ((req.method === 'GET' || req.method === 'HEAD') && req.path && req.path.startsWith('/@')) {
       const p = req.path;
       if (
@@ -665,7 +687,13 @@ async function startServer() {
   const applySsrSeoTags = async (
     req: ExpressReq,
     html: string
-  ): Promise<{ html: string; status: number; redirectLocation?: string; xRobotsTag?: string }> => {
+  ): Promise<{
+    html: string;
+    status: number;
+    redirectLocation?: string;
+    xRobotsTag?: string;
+    canonicalUrl?: string;
+  }> => {
     const cleanPath = (req.path || '/').replace(/^\/+|\/+$/g, '');
 
     // Ignore static asset requests containing file extensions (e.g. .svg, .js, .css, .png)
@@ -675,7 +703,8 @@ async function startServer() {
 
     const origin = resolveRequestOrigin(req);
     const pageNum = Math.max(1, parseInt(String(req.query?.page || '1'), 10) || 1);
-    const resolved = await resolveSeoHeadForSegment(origin, cleanPath, { pageNum });
+    const searchQuery = typeof req.query?.q === 'string' ? req.query.q : '';
+    const resolved = await resolveSeoHeadForSegment(origin, cleanPath, { pageNum, searchQuery });
 
     if (resolved.httpStatus === 301 && resolved.redirectLocation) {
       return { html, status: 301, redirectLocation: resolved.redirectLocation };
@@ -693,6 +722,7 @@ async function startServer() {
       html: resultHtml,
       status: resolved.httpStatus,
       xRobotsTag: resolved.xRobotsTag,
+      canonicalUrl: resolved.canonicalUrl,
     };
   };
 
@@ -739,6 +769,9 @@ async function startServer() {
         };
         if (ssr.xRobotsTag) {
           headers['X-Robots-Tag'] = ssr.xRobotsTag;
+        }
+        if (ssr.canonicalUrl && !ssr.xRobotsTag) {
+          headers['Link'] = `<${ssr.canonicalUrl}>; rel="canonical"`;
         }
         return res.status(ssr.status).set(headers).end(ssr.html);
       } catch (e: any) {
@@ -845,6 +878,9 @@ async function startServer() {
         };
         if (ssr.xRobotsTag) {
           headers['X-Robots-Tag'] = ssr.xRobotsTag;
+        }
+        if (ssr.canonicalUrl && !ssr.xRobotsTag) {
+          headers['Link'] = `<${ssr.canonicalUrl}>; rel="canonical"`;
         }
         return res.status(ssr.status).set(headers).send(ssr.html);
       } catch {

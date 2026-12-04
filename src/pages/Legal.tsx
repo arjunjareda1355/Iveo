@@ -4,20 +4,20 @@ import { Logo } from '../components/ui/Logo';
 import { Button } from '../components/ui/Button';
 import { Container } from '../components/ui/Container';
 import { usePageMeta } from '../hooks/usePageMeta';
+import { getPublicSiteSeoConfig } from '../lib/siteSeo';
 import { SITE_ORIGIN } from '../lib/site';
 import { copy } from '../content/copy';
 
 export const Legal: React.FC = () => {
   const location = useLocation();
   const isTerms = location.pathname.includes('terms');
+  const seo = getPublicSiteSeoConfig(isTerms ? 'terms' : 'privacy', { origin: SITE_ORIGIN });
 
   usePageMeta({
-    title: isTerms ? 'Terms of Service | Iveo' : 'Privacy Policy | Iveo',
-    description: isTerms
-      ? 'Terms of Service governing access to Iveo creator profiles, dashboards, and tools.'
-      : 'Privacy Policy detailing how Iveo handles creator profile data and privacy-first visitor analytics.',
-    canonical: `${SITE_ORIGIN}/${isTerms ? 'terms' : 'privacy'}`,
-    robots: 'index, follow',
+    title: seo.title,
+    description: seo.description,
+    canonical: seo.canonical,
+    robots: seo.config.robots,
   });
 
   return (

@@ -12,6 +12,7 @@ process.env.IVEO_DISABLE_REMOTE_DB = '1';
 const { buildProfileSeoTitle: sharedTitle, buildProfileSeoDescription: sharedDesc, truncateAtWord } = await import(
   '../../src/lib/seoMeta.ts'
 );
+const { SITE_SEO_PAGES } = await import('../../src/lib/siteSeo.ts');
 const { getSiteOrigin, getCanonicalSiteOrigin, getIndexNowKey } = await import('./env.ts');
 const {
   buildProfileSeoTitle,
@@ -27,7 +28,7 @@ const {
   generateSitemapXml,
   buildLlmsTxt,
 } = await import('./seoService.ts');
-const { resolveSeoHeadForSegment } = await import('../page.ts');
+const { resolveSeoHeadForSegment, GET: pageGetHandler } = await import('../page.ts');
 const { notifyIndexNow, clearGscCachesForTest } = await import('./searchEngines.ts');
 
 const ENV_KEYS = [
@@ -254,6 +255,59 @@ describe('W3: Unified SEO metadata, canonical domain, SSR, IndexNow batching & 4
     assert.equal(second.ok, false);
     assert.equal(second.status, 'indexnow_cooldown');
     assert.equal(requestedUrls.length, 1);
+  });
+
+  it('enforces site-wide SEO registry length hygiene, 2027 JSON-LD, search noindex, private sub-routes, and Link canonical headers', async () => {
+    for (const [slug, cfg] of Object.entries(SITE_SEO_PAGES)) {
+      assert.ok(cfg.title.length > 0 && cfg.title.length <= 65, `${slug} title too long: ${cfg.title.length}`);
+      assert.ok(
+        cfg.description.length > 0 && cfg.description.length <= 165,
+        `${slug} description too long: ${cfg.description.length}`
+      );
+    }
+
+    const homeTags = buildMainDomainHeadTags('https://iveo.site');
+    assert.ok(homeTags.includes('"@type":"WebApplication"'));
+    assert.ok(homeTags.includes('2027'));
+
+    const pricingResolved = await resolveSeoHeadForSegment('https://iveo.site', 'pricing');
+    assert.equal(pricingResolved.httpStatus, 200);
+    assert.equal(pricingResolved.canonicalUrl, 'https://iveo.site/pricing');
+    assert.ok(pricingResolved.tags.includes('"@type":"BreadcrumbList"'));
+    assert.ok(pricingResolved.tags.includes('"@type":"SoftwareApplication"'));
+    assert.ok(pricingResolved.tags.includes('/api/og?page=pricing'));
+
+    const discoverSearchResolved = await resolveSeoHeadForSegment('https://iveo.site', 'discover', {
+      pageNum: 1,
+      searchQuery: 'music',
+    });
+    assert.equal(discoverSearchResolved.httpStatus, 200);
+    assert.equal(discoverSearchResolved.xRobotsTag, 'noindex, follow');
+    assert.ok(discoverSearchResolved.tags.includes('content="noindex, follow"'));
+    assert.ok(discoverSearchResolved.tags.includes('<link rel="canonical" href="https://iveo.site/discover" />'));
+
+    for (const privatePath of [
+      'dashboard/appearance/vibe',
+      'dashboard/analytics',
+      'admin/seo',
+      'login/sso-callback',
+      'account/billing',
+    ]) {
+      const priv = await resolveSeoHeadForSegment('https://iveo.site', privatePath);
+      assert.equal(priv.httpStatus, 200);
+      assert.equal(priv.xRobotsTag, 'noindex, nofollow');
+      assert.ok(priv.tags.includes('content="noindex, nofollow"'), `${privatePath} missing noindex`);
+    }
+
+    const pricingRes = await pageGetHandler(new Request('https://iveo.site/pricing'));
+    assert.equal(pricingRes.status, 200);
+    assert.equal(pricingRes.headers.get('link'), '<https://iveo.site/pricing>; rel="canonical"');
+    assert.equal(pricingRes.headers.get('x-robots-tag'), null);
+
+    const privateRes = await pageGetHandler(new Request('https://iveo.site/dashboard/appearance/vibe'));
+    assert.equal(privateRes.status, 200);
+    assert.equal(privateRes.headers.get('x-robots-tag'), 'noindex, nofollow');
+    assert.equal(privateRes.headers.get('link'), null);
   });
 });
 
