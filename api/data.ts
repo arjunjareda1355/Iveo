@@ -442,9 +442,18 @@ async function dispatchWeb(request: Request): Promise<Response> {
   });
 
   let body: any = {};
-  if (request.method !== 'GET' && request.method !== 'HEAD') {
+  if (request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'OPTIONS') {
+    const contentType = String(request.headers.get('content-type') || '').toLowerCase();
     try {
-      body = await request.json();
+      const rawText = await request.text();
+      if (rawText) {
+        if (contentType.includes('application/x-www-form-urlencoded')) {
+          const params = new URLSearchParams(rawText);
+          body = Object.fromEntries(params.entries());
+        } else {
+          body = JSON.parse(rawText);
+        }
+      }
     } catch {
       body = {};
     }
@@ -515,6 +524,10 @@ export async function DELETE(request: Request): Promise<Response> {
 }
 
 export async function PATCH(request: Request): Promise<Response> {
+  return dispatchWeb(request);
+}
+
+export async function OPTIONS(request: Request): Promise<Response> {
   return dispatchWeb(request);
 }
 

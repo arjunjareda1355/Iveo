@@ -43,6 +43,14 @@ function timingSafeStringEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+const ALLOWED_DESKTOP_REDIRECT_SCHEMES = new Set([
+  'cursor:',
+  'vscode:',
+  'vscode-insiders:',
+  'claude:',
+  'raycast:',
+]);
+
 export function isValidRedirectUri(raw: string): boolean {
   try {
     const parsed = new URL(raw);
@@ -52,6 +60,9 @@ export function isValidRedirectUri(raw: string): boolean {
       parsed.protocol === 'http:' &&
       (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '[::1]')
     ) {
+      return true;
+    }
+    if (ALLOWED_DESKTOP_REDIRECT_SCHEMES.has(parsed.protocol)) {
       return true;
     }
     return false;
@@ -83,6 +94,7 @@ export function getAuthorizationServerMetadata(origin: string) {
     registration_endpoint: `${cleanOrigin}/oauth/register`,
     revocation_endpoint: `${cleanOrigin}/oauth/revoke`,
     response_types_supported: ['code'],
+    response_modes_supported: ['query'],
     grant_types_supported: ['authorization_code', 'refresh_token'],
     token_endpoint_auth_methods_supported: ['none'],
     code_challenge_methods_supported: ['S256'],
@@ -90,10 +102,11 @@ export function getAuthorizationServerMetadata(origin: string) {
   };
 }
 
-export function getProtectedResourceMetadata(origin: string) {
+export function getProtectedResourceMetadata(origin: string, resourcePath = '/mcp') {
   const cleanOrigin = origin.replace(/\/+$/, '');
+  const cleanPath = resourcePath.startsWith('/') ? resourcePath : `/${resourcePath}`;
   return {
-    resource: `${cleanOrigin}/mcp`,
+    resource: `${cleanOrigin}${cleanPath}`,
     authorization_servers: [cleanOrigin],
     bearer_methods_supported: ['header'],
     scopes_supported: ['mcp:read', 'mcp:write', 'offline_access'],
@@ -103,14 +116,27 @@ export function getProtectedResourceMetadata(origin: string) {
 export async function registerDynamicOAuthClient(input: {
   client_name?: string;
   redirect_uris?: unknown;
-}): Promise<ServiceResult<{ client_id: string; client_name: string; redirect_uris: string[]; token_endpoint_auth_method: 'none' }>> {
+  grant_types?: unknown;
+  response_types?: unknown;
+  scope?: string;
+  client_uri?: string;
+}): Promise<ServiceResult<{
+  client_id: string;
+  client_id_issued_at: number;
+  client_name: string;
+  redirect_uris: string[];
+  grant_types: string[];
+  response_types: string[];
+  token_endpoint_auth_method: 'none';
+  scope: string;
+}>> {
   const clientName = String(input?.client_name || 'AI Assistant').trim().slice(0, 100) || 'AI Assistant';
   if (!Array.isArray(input?.redirect_uris) || input.redirect_uris.length === 0) {
     return {
       ok: false,
       status: 400,
       error: 'validation_error',
-      message: 'redirect_uris must be a non-empty array of HTTPS or localhost URLs.',
+      message: 'redirect_uris must be a non-empty array of HTTPS, localhost, or desktop app callback URLs.',
     };
   }
   const cleanUris: string[] = [];
@@ -121,13 +147,15 @@ export async function registerDynamicOAuthClient(input: {
         ok: false,
         status: 400,
         error: 'validation_error',
-        message: `Invalid redirect_uri: ${uri}. Must use https:// or http://localhost.`,
+        message: `Invalid redirect_uri: ${uri}. Must use https://, http://localhost, or an allowed desktop callback scheme.`,
       };
     }
     cleanUris.push(uri);
   }
 
+  const scope = String(input?.scope || 'mcp:read mcp:write offline_access').trim().slice(0, 256) || 'mcp:read mcp:write offline_access';
   const clientId = generateOpaqueId('iveo_cli');
+  const nowSec = Math.floor(Date.now() / 1000);
   await storeSaveRegisteredOAuthApp({
     clientId,
     clientName,
@@ -139,9 +167,13 @@ export async function registerDynamicOAuthClient(input: {
     ok: true,
     data: {
       client_id: clientId,
+      client_id_issued_at: nowSec,
       client_name: clientName,
       redirect_uris: cleanUris,
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
       token_endpoint_auth_method: 'none',
+      scope,
     },
   };
 }

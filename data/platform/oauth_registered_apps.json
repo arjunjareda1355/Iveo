@@ -1,0 +1,10 @@
+{
+  "iveo_cli_0f380a0d3ea9559c1c8203e7": {
+    "clientId": "iveo_cli_0f380a0d3ea9559c1c8203e7",
+    "clientName": "Claude",
+    "redirectUris": [
+      "https://claude.ai/api/mcp/auth_callback"
+    ],
+    "createdAt": "2026-12-26T19:32:26.987Z"
+  }
+}

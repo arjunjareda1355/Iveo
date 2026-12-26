@@ -109,7 +109,10 @@ export default function OAuthConsentPage() {
         ) : error ? (
           <div className="p-4 rounded-[10px] bg-red-50 border border-red-200 text-[13px] text-red-700 flex flex-col gap-2">
             <span>{error}</span>
-            <Link to="/login" className="underline font-medium">
+            <Link
+              to={`/login?redirect_url=${encodeURIComponent(`/oauth/consent?${params.toString()}`)}`}
+              className="underline font-medium"
+            >
               Sign in to Iveo
             </Link>
           </div>

@@ -50,10 +50,26 @@ import {
 } from './services/index.ts';
 import type { ServiceActorContext } from './services/index.ts';
 
+export function applyMcpCors(res: any): void {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+  res.setHeader(
+    'Access-Control-Allow-Headers',
+    'Content-Type, Authorization, Accept, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID'
+  );
+  res.setHeader('Access-Control-Expose-Headers', 'WWW-Authenticate, Mcp-Session-Id');
+  res.setHeader('Access-Control-Max-Age', '86400');
+}
+
+export async function handleMcpCorsPreflight(_req: any, res: any) {
+  applyMcpCors(res);
+  return res.status(204).end();
+}
+
 function resolveOrigin(req: any): string {
   const host = String(req.headers?.['x-forwarded-host'] || req.headers?.host || 'iveo.site').split(',')[0].trim();
   const rawProto = String(req.headers?.['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim().toLowerCase();
-  const isLocal = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
+  const isLocal = /^((?:[a-z0-9-]+\.)*localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
   return isLocal ? `${rawProto === 'https' ? 'https' : 'http'}://${host}` : `https://${host}`;
 }
 
@@ -114,22 +130,35 @@ function sendResult(res: any, result: any, successStatus = 200) {
 // =====================================================================
 
 export async function handleOAuthAuthorizationServerMeta(req: any, res: any) {
+  applyMcpCors(res);
+  if ((req.method || '').toUpperCase() === 'OPTIONS') return res.status(204).end();
   res.setHeader('Cache-Control', 'public, max-age=300');
   return res.status(200).json(getAuthorizationServerMetadata(resolveOrigin(req)));
 }
 
 export async function handleOAuthProtectedResourceMeta(req: any, res: any) {
+  applyMcpCors(res);
+  if ((req.method || '').toUpperCase() === 'OPTIONS') return res.status(204).end();
   res.setHeader('Cache-Control', 'public, max-age=300');
-  return res.status(200).json(getProtectedResourceMetadata(resolveOrigin(req)));
+  const rawPath = String(req.query?.resourcePath || req.url || '').toLowerCase();
+  const resourcePath = rawPath.includes('/api/mcp') ? '/api/mcp' : '/mcp';
+  return res.status(200).json(getProtectedResourceMetadata(resolveOrigin(req), resourcePath));
 }
 
 export async function handleOAuthRegister(req: any, res: any) {
+  applyMcpCors(res);
+  if ((req.method || '').toUpperCase() === 'OPTIONS') return res.status(204).end();
   const result = await registerDynamicOAuthClient(req.body || {});
-  if (!result.ok) return res.status(result.status).json({ error: result.error, error_description: result.message });
+  if (!result.ok) {
+    const oauthErr = /redirect_uri/i.test(result.message) ? 'invalid_redirect_uri' : 'invalid_client_metadata';
+    return res.status(result.status).json({ error: oauthErr, error_description: result.message });
+  }
   return res.status(201).json(result.data);
 }
 
 export async function handleOAuthClientInfo(req: any, res: any) {
+  applyMcpCors(res);
+  if ((req.method || '').toUpperCase() === 'OPTIONS') return res.status(204).end();
   const clientId = String(req.query?.client_id || '');
   const redirectUri = req.query?.redirect_uri ? String(req.query.redirect_uri) : undefined;
   const info = await resolveOAuthClientInfo(clientId, redirectUri);
@@ -138,6 +167,8 @@ export async function handleOAuthClientInfo(req: any, res: any) {
 }
 
 export async function handleOAuthAuthorize(req: any, res: any) {
+  applyMcpCors(res);
+  if ((req.method || '').toUpperCase() === 'OPTIONS') return res.status(204).end();
   const auth = await resolveClerkDashboardActor(req);
   if (!auth.ok) return res.status(auth.status).json({ error: auth.error, message: auth.message });
   const body = req.body || {};
@@ -155,9 +186,28 @@ export async function handleOAuthAuthorize(req: any, res: any) {
   return sendResult(res, result);
 }
 
+function extractClientIdFromBasicAuth(authHeader: unknown): string | undefined {
+  const raw = String(authHeader || '').trim();
+  const match = raw.match(/^Basic\s+([A-Za-z0-9+/=]+)$/i);
+  if (!match) return undefined;
+  try {
+    const decoded = Buffer.from(match[1], 'base64').toString('utf8');
+    const idx = decoded.indexOf(':');
+    const id = (idx >= 0 ? decoded.slice(0, idx) : decoded).trim();
+    return id ? decodeURIComponent(id) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function handleOAuthToken(req: any, res: any) {
+  applyMcpCors(res);
+  if ((req.method || '').toUpperCase() === 'OPTIONS') return res.status(204).end();
   const body = req.body || {};
   const grantType = String(body.grant_type || '').trim();
+  const clientId = body.client_id
+    ? String(body.client_id).trim()
+    : extractClientIdFromBasicAuth(req.headers?.authorization);
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Pragma', 'no-cache');
 
@@ -166,7 +216,7 @@ export async function handleOAuthToken(req: any, res: any) {
       code: String(body.code || ''),
       codeVerifier: String(body.code_verifier || ''),
       redirectUri: String(body.redirect_uri || ''),
-      clientId: body.client_id ? String(body.client_id) : undefined,
+      clientId,
     });
     if (!result.ok) {
       return res.status(result.status).json({ error: 'invalid_grant', error_description: result.message });
@@ -177,7 +227,7 @@ export async function handleOAuthToken(req: any, res: any) {
   if (grantType === 'refresh_token') {
     const result = await refreshOAuthToken({
       refreshToken: String(body.refresh_token || ''),
-      clientId: body.client_id ? String(body.client_id) : undefined,
+      clientId,
     });
     if (!result.ok) {
       return res.status(result.status).json({ error: 'invalid_grant', error_description: result.message });
@@ -189,6 +239,8 @@ export async function handleOAuthToken(req: any, res: any) {
 }
 
 export async function handleOAuthRevoke(req: any, res: any) {
+  applyMcpCors(res);
+  if ((req.method || '').toUpperCase() === 'OPTIONS') return res.status(204).end();
   const token = String(req.body?.token || '').trim();
   if (token) await revokeOAuthToken(token);
   return res.status(200).json({ ok: true });
@@ -199,23 +251,37 @@ export async function handleOAuthRevoke(req: any, res: any) {
 // =====================================================================
 
 export async function handleMcpEndpoint(req: any, res: any) {
+  applyMcpCors(res);
+  const method = (req.method || '').toUpperCase();
+  if (method === 'OPTIONS') {
+    return res.status(204).end();
+  }
+
   const origin = resolveOrigin(req);
-  if ((req.method || '').toUpperCase() === 'GET') {
+  const reqPath = String(req.path || req.url || '').toLowerCase();
+  const prMetaUrl = reqPath.startsWith('/api/mcp')
+    ? `${origin}/.well-known/oauth-protected-resource/api/mcp`
+    : `${origin}/.well-known/oauth-protected-resource`;
+
+  if (method === 'GET') {
+    const accept = String(req.headers?.accept || '').toLowerCase();
+    const hasAuth = Boolean(String(req.headers?.authorization || '').trim());
+    if (!hasAuth && accept.includes('text/event-stream')) {
+      res.setHeader('WWW-Authenticate', `Bearer resource_metadata="${prMetaUrl}"`);
+      return res.status(401).json({ error: 'unauthorized', message: 'OAuth Bearer token required.' });
+    }
     return res.status(200).json({
       name: 'iveo-mcp',
       protocol: 'MCP Streamable HTTP (JSON-RPC 2.0)',
       oauthMetadata: `${origin}/.well-known/oauth-authorization-server`,
-      protectedResource: `${origin}/.well-known/oauth-protected-resource`,
+      protectedResource: prMetaUrl,
       endpoint: `${origin}/mcp`,
     });
   }
 
   const auth = await authenticateOAuthBearer(req.headers?.authorization);
   if (!auth.ok) {
-    res.setHeader(
-      'WWW-Authenticate',
-      `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`
-    );
+    res.setHeader('WWW-Authenticate', `Bearer resource_metadata="${prMetaUrl}"`);
     return res.status(auth.status).json({ error: 'unauthorized', message: auth.message });
   }
 

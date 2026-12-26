@@ -426,15 +426,46 @@ async function startServer() {
 
   // 4.05 MCP Server, OAuth 2.1, Revisions, Snapshots, API Tokens, Webhooks & Developer API v1
   const platformHandlers = await import('./api/_lib/platform-handlers.ts');
-  app.get('/.well-known/oauth-authorization-server', platformHandlers.handleOAuthAuthorizationServerMeta);
-  app.get('/.well-known/oauth-protected-resource', platformHandlers.handleOAuthProtectedResourceMeta);
+  app.options(
+    [
+      '/.well-known/oauth-authorization-server',
+      '/.well-known/oauth-authorization-server/*',
+      '/.well-known/oauth-protected-resource',
+      '/.well-known/oauth-protected-resource/*',
+      '/.well-known/openid-configuration',
+      '/oauth/*',
+      '/mcp',
+      '/mcp/',
+      '/api/mcp',
+      '/api/mcp/',
+    ],
+    platformHandlers.handleMcpCorsPreflight
+  );
+  app.get(
+    [
+      '/.well-known/oauth-authorization-server',
+      '/.well-known/oauth-authorization-server/mcp',
+      '/.well-known/oauth-authorization-server/api/mcp',
+      '/.well-known/openid-configuration',
+      '/.well-known/openid-configuration/mcp',
+    ],
+    platformHandlers.handleOAuthAuthorizationServerMeta
+  );
+  app.get(
+    [
+      '/.well-known/oauth-protected-resource',
+      '/.well-known/oauth-protected-resource/mcp',
+      '/.well-known/oauth-protected-resource/api/mcp',
+    ],
+    platformHandlers.handleOAuthProtectedResourceMeta
+  );
   app.post('/oauth/register', platformHandlers.handleOAuthRegister);
   app.get('/oauth/client-info', platformHandlers.handleOAuthClientInfo);
   app.post('/oauth/authorize', platformHandlers.handleOAuthAuthorize);
   app.post('/oauth/token', platformHandlers.handleOAuthToken);
   app.post('/oauth/revoke', platformHandlers.handleOAuthRevoke);
-  app.all('/mcp', platformHandlers.handleMcpEndpoint);
-  app.all('/api/mcp', platformHandlers.handleMcpEndpoint);
+  app.all(['/mcp', '/mcp/'], platformHandlers.handleMcpEndpoint);
+  app.all(['/api/mcp', '/api/mcp/'], platformHandlers.handleMcpEndpoint);
 
   app.get('/api/mcp/overview', platformHandlers.handleMcpOverview);
   app.get('/api/mcp/clients', platformHandlers.handleMcpClientsList);

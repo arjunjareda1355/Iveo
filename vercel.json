@@ -82,13 +82,20 @@
     { "source": "/sitemap-profiles-:page([0-9]+).xml", "destination": "/api/data?action=sitemap-profiles&page=:page" },
     { "source": "/sitemap-:page([0-9]+).xml", "destination": "/api/data?action=sitemap-page&page=:page" },
     { "source": "/:verificationKey([a-fA-F0-9]{16,128}).txt", "destination": "/api/data?action=indexnow-key&key=:verificationKey" },
+    { "source": "/.well-known/oauth-authorization-server/mcp", "destination": "/api/data?action=oauth-as-meta" },
+    { "source": "/.well-known/oauth-authorization-server/api/mcp", "destination": "/api/data?action=oauth-as-meta" },
     { "source": "/.well-known/oauth-authorization-server", "destination": "/api/data?action=oauth-as-meta" },
-    { "source": "/.well-known/oauth-protected-resource", "destination": "/api/data?action=oauth-pr-meta" },
+    { "source": "/.well-known/openid-configuration/mcp", "destination": "/api/data?action=oauth-as-meta" },
+    { "source": "/.well-known/openid-configuration", "destination": "/api/data?action=oauth-as-meta" },
+    { "source": "/.well-known/oauth-protected-resource/api/mcp", "destination": "/api/data?action=oauth-pr-meta&resourcePath=/api/mcp" },
+    { "source": "/.well-known/oauth-protected-resource/mcp", "destination": "/api/data?action=oauth-pr-meta&resourcePath=/mcp" },
+    { "source": "/.well-known/oauth-protected-resource", "destination": "/api/data?action=oauth-pr-meta&resourcePath=/mcp" },
     { "source": "/oauth/register", "destination": "/api/data?action=oauth-register" },
     { "source": "/oauth/client-info", "destination": "/api/data?action=oauth-client-info" },
     { "source": "/oauth/authorize", "destination": "/api/data?action=oauth-authorize" },
     { "source": "/oauth/token", "destination": "/api/data?action=oauth-token" },
     { "source": "/oauth/revoke", "destination": "/api/data?action=oauth-revoke" },
+    { "source": "/mcp/", "destination": "/api/data?action=mcp" },
     { "source": "/mcp", "destination": "/api/data?action=mcp" },
     { "source": "/api/mcp/overview", "destination": "/api/data?action=mcp-overview" },
     { "source": "/api/mcp/clients/:id/revoke", "destination": "/api/data?action=mcp-client-revoke&id=:id" },
@@ -102,6 +109,7 @@
     { "source": "/api/mcp/snapshots/:id/restore", "destination": "/api/data?action=mcp-snapshot-restore&id=:id" },
     { "source": "/api/mcp/snapshots/:id", "destination": "/api/data?action=mcp-snapshots&id=:id" },
     { "source": "/api/mcp/snapshots", "destination": "/api/data?action=mcp-snapshots" },
+    { "source": "/api/mcp/", "destination": "/api/data?action=mcp" },
     { "source": "/api/mcp", "destination": "/api/data?action=mcp" },
     { "source": "/api/developer/openapi.json", "destination": "/api/data?action=developer-openapi" },
     { "source": "/api/developer/tokens/:id", "destination": "/api/data?action=developer-tokens&id=:id" },
@@ -114,7 +122,7 @@
     { "source": "/api/v1/:subpath*", "destination": "/api/data?action=api-v1&subpath=:subpath*" },
     { "source": "/", "destination": "/api/page?u=" },
     { "source": "/@:username", "destination": "/api/page?u=@:username" },
-    { "source": "/:path((?!api/|assets/|oauth/consent|robots\\.txt|sitemap|llms\\.txt)[^.]*)", "destination": "/api/page?u=:path" }
+    { "source": "/:path((?!api/|assets/|\\.well-known/|oauth/consent|robots\\.txt|sitemap|llms\\.txt)[^.]*)", "destination": "/api/page?u=:path" }
   ],
   "headers": [
     {
