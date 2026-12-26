@@ -39,11 +39,13 @@ const {
   handleMcpPendingDecide,
   handleMcpPendingList,
   handleOAuthAuthorize,
+  handleOAuthClientInfo,
   handleOAuthRegister,
   handleOAuthToken,
   handlePublicApiV1,
 } = await import('./platform-handlers.ts');
 const { clearClerkActorCacheForTests } = await import('./clerkAuth.ts');
+const { safeRedirectPath } = await import('../../src/auth/redirect.ts');
 
 function createMockRes() {
   const headers: Record<string, string> = {};
@@ -538,5 +540,163 @@ describe('Phases 3–7: OAuth 2.1, MCP Server, Review Queue, API v1, Webhooks & 
     await handleMcpOverview(makeReq({ headers: userHeaders }), ovRes);
     assert.equal(ovRes.state.statusCode, 200);
     assert.equal(ovRes.state.body.data.webhookCount, 1);
+  });
+
+  it('supports stateless HMAC-signed site-owned OAuth 2.1 across cold lambdas, rejects tampering, negotiates MCP version, and preserves long consent redirects', async () => {
+    const prevKey = process.env.IVEO_OAUTH_SIGNING_KEY;
+    process.env.IVEO_OAUTH_SIGNING_KEY = 'test-signing-key-for-stateless-oauth-check';
+    try {
+      // 1. Register client
+      const regRes = createMockRes();
+      await handleOAuthRegister(
+        makeReq({
+          method: 'POST',
+          body: { client_name: 'Claude Web', redirect_uris: ['https://claude.ai/api/mcp/auth_callback'] },
+        }),
+        regRes
+      );
+      assert.equal(regRes.state.statusCode, 201);
+      const clientId = regRes.state.body.client_id;
+      assert.ok(clientId.startsWith('iveo_cli_'));
+      assert.ok(clientId.includes('.'));
+
+      // 2. Simulate brand-new serverless lambda (clear in-memory cache + disk file)
+      resetPlatformSchemaCacheForTests();
+      const regFile = path.join(TEMP_DIR, 'platform', 'oauth_registered_apps.json');
+      if (fs.existsSync(regFile)) fs.unlinkSync(regFile);
+
+      // 3. Valid client_id + matching redirect_uri resolves statelessly
+      const infoOk = createMockRes();
+      await handleOAuthClientInfo(
+        makeReq({
+          query: { client_id: clientId, redirect_uri: 'https://claude.ai/api/mcp/auth_callback' },
+        }),
+        infoOk
+      );
+      assert.equal(infoOk.state.statusCode, 200);
+      assert.equal(infoOk.state.body.data.clientName, 'Claude Web');
+      assert.equal(infoOk.state.body.data.registered, true);
+
+      // 4. Mismatched redirect_uri rejected
+      const infoBadUri = createMockRes();
+      await handleOAuthClientInfo(
+        makeReq({
+          query: { client_id: clientId, redirect_uri: 'https://evil.example/cb' },
+        }),
+        infoBadUri
+      );
+      assert.equal(infoBadUri.state.statusCode, 400);
+      assert.equal(infoBadUri.state.body.error, 'invalid_redirect_uri');
+
+      // 5. Tampered signed client_id rejected
+      const infoTampered = createMockRes();
+      await handleOAuthClientInfo(
+        makeReq({
+          query: { client_id: `${clientId}x`, redirect_uri: 'https://claude.ai/api/mcp/auth_callback' },
+        }),
+        infoTampered
+      );
+      assert.equal(infoTampered.state.statusCode, 400);
+      assert.equal(infoTampered.state.body.error, 'invalid_client');
+
+      // 6. Authorize -> clear lambda state -> exchange -> call /mcp with negotiated protocolVersion
+      const verifier = crypto.randomBytes(32).toString('base64url');
+      const challenge = computePkceS256(verifier);
+      const authRes = createMockRes();
+      await handleOAuthAuthorize(
+        makeReq({
+          method: 'POST',
+          headers: userHeaders,
+          body: {
+            client_id: clientId,
+            redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+            code_challenge: challenge,
+            code_challenge_method: 'S256',
+            permissions: { profile: 'read', blocks: 'read', appearance: 'off' },
+          },
+        }),
+        authRes
+      );
+      assert.equal(authRes.state.statusCode, 200);
+      const code = authRes.state.body.data.code;
+      assert.ok(code.startsWith('iveo_code_') && code.includes('.'));
+
+      // Wipe disk & memory to simulate cross-lambda cold start
+      resetPlatformSchemaCacheForTests();
+      for (const f of ['oauth_tokens_store.json', 'mcp_clients.json', 'oauth_registered_apps.json']) {
+        const p = path.join(TEMP_DIR, 'platform', f);
+        if (fs.existsSync(p)) fs.unlinkSync(p);
+      }
+
+      const tokRes = createMockRes();
+      await handleOAuthToken(
+        makeReq({
+          method: 'POST',
+          body: {
+            grant_type: 'authorization_code',
+            code,
+            code_verifier: verifier,
+            redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+            client_id: clientId,
+          },
+        }),
+        tokRes
+      );
+      assert.equal(tokRes.state.statusCode, 200);
+      const accessToken = tokRes.state.body.access_token;
+      assert.ok(accessToken.startsWith('iveo_mcp_at_') && accessToken.includes('.'));
+
+      // Tampered access token rejected
+      const badBearer = createMockRes();
+      await handleMcpEndpoint(
+        makeReq({
+          method: 'POST',
+          headers: { authorization: `Bearer ${accessToken.slice(0, -1)}Z` },
+          body: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+        }),
+        badBearer
+      );
+      assert.equal(badBearer.state.statusCode, 401);
+
+      // Negotiate 2025-11-25 protocolVersion
+      const initRes = createMockRes();
+      await handleMcpEndpoint(
+        makeReq({
+          method: 'POST',
+          headers: { authorization: `Bearer ${accessToken}` },
+          body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25' } },
+        }),
+        initRes
+      );
+      assert.equal(initRes.state.statusCode, 200);
+      assert.equal(initRes.state.body.result.protocolVersion, '2025-11-25');
+
+      // Notifications return 202
+      const notifRes = createMockRes();
+      await handleMcpEndpoint(
+        makeReq({
+          method: 'POST',
+          headers: { authorization: `Bearer ${accessToken}` },
+          body: { jsonrpc: '2.0', method: 'notifications/initialized' },
+        }),
+        notifRes
+      );
+      assert.equal(notifRes.state.statusCode, 202);
+
+      // DELETE /mcp returns 204
+      const delRes = createMockRes();
+      await handleMcpEndpoint(makeReq({ method: 'DELETE' }), delRes);
+      assert.equal(delRes.state.statusCode, 204);
+
+      // Long OAuth consent redirect URL (> 512 chars) survives /login redirect validation
+      const longConsentUrl = `/oauth/consent?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent('https://claude.ai/api/mcp/auth_callback')}&code_challenge=${challenge}&code_challenge_method=S256&scope=${encodeURIComponent('mcp:read mcp:write offline_access')}&state=${'s'.repeat(280)}`;
+      assert.ok(longConsentUrl.length > 512);
+      assert.equal(safeRedirectPath(longConsentUrl), longConsentUrl);
+      assert.equal(safeRedirectPath('https://evil.example/oauth/consent'), null);
+      assert.equal(safeRedirectPath(`/oauth/consent?x=${'a'.repeat(2100)}`), null);
+    } finally {
+      if (prevKey === undefined) delete process.env.IVEO_OAUTH_SIGNING_KEY;
+      else process.env.IVEO_OAUTH_SIGNING_KEY = prevKey;
+    }
   });
 });

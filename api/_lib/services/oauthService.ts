@@ -1,7 +1,10 @@
 import crypto from 'node:crypto';
 import {
   generateOpaqueId,
+  getMemoryTokenPatch,
   hashSecretToken,
+  isMemoryClientRevoked,
+  setMemoryTokenPatch,
   storeFindOAuthTokenByHash,
   storeGetMcpClientById,
   storeGetMcpClientByUserAndClientId,
@@ -28,8 +31,103 @@ const ACCESS_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour
 const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const VALID_PERMISSION_LEVELS = new Set<PermissionLevel>(['off', 'read', 'ask', 'allow']);
 
-function generateRawToken(prefix: string): string {
-  return `${prefix}${crypto.randomBytes(32).toString('base64url')}`;
+let ephemeralSigningKey: Buffer | null = null;
+
+function getOAuthSigningKey(): Buffer {
+  const raw =
+    process.env.IVEO_OAUTH_SIGNING_KEY?.trim() ||
+    process.env.TOKEN_ENCRYPTION_KEY?.trim() ||
+    process.env.INTEGRATIONS_ENCRYPTION_KEY?.trim() ||
+    process.env.CLERK_SECRET_KEY?.trim() ||
+    process.env.IVEO_WEBHOOK_SECRET_KEY?.trim() ||
+    process.env.RAZORPAY_KEY_SECRET?.trim() ||
+    '';
+  if (raw) {
+    return crypto.createHash('sha256').update(`iveo-oauth-v1:${raw}`, 'utf8').digest();
+  }
+  if (!ephemeralSigningKey) {
+    ephemeralSigningKey = crypto.randomBytes(32);
+  }
+  return ephemeralSigningKey;
+}
+
+function signOAuthPayload(prefix: string, payload: Record<string, unknown>, macBytes = 32): string {
+  const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const fullMac = crypto
+    .createHmac('sha256', getOAuthSigningKey())
+    .update(`${prefix}${body}`, 'utf8')
+    .digest();
+  const sig = fullMac.subarray(0, macBytes).toString('base64url');
+  return `${prefix}${body}.${sig}`;
+}
+
+function verifyOAuthPayload<T extends { typ: string; exp?: number }>(
+  raw: string,
+  prefix: string,
+  expectedTyp: string,
+  macBytes = 32
+): T | null {
+  if (!raw || !raw.startsWith(prefix)) return null;
+  const rest = raw.slice(prefix.length);
+  const dotIdx = rest.indexOf('.');
+  if (dotIdx <= 0 || rest.indexOf('.', dotIdx + 1) !== -1) return null;
+  const body = rest.slice(0, dotIdx);
+  const sig = rest.slice(dotIdx + 1);
+  if (!body || !sig) return null;
+
+  const expectedMac = crypto
+    .createHmac('sha256', getOAuthSigningKey())
+    .update(`${prefix}${body}`, 'utf8')
+    .digest()
+    .subarray(0, macBytes)
+    .toString('base64url');
+
+  if (!timingSafeStringEqual(sig, expectedMac)) return null;
+
+  try {
+    const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as T;
+    if (!parsed || typeof parsed !== 'object' || parsed.typ !== expectedTyp) return null;
+    if (typeof parsed.exp === 'number' && parsed.exp <= Date.now()) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+interface SignedCliPayload {
+  typ: 'cli';
+  n: string;
+  r: string[];
+  t: number;
+}
+
+interface SignedCodePayload {
+  typ: 'code';
+  id: string;
+  uid: string;
+  un: string;
+  cid: string;
+  cn: string;
+  sc: string;
+  cc: string;
+  ccm: 'S256';
+  ru: string;
+  p: Record<McpCapability, PermissionLevel>;
+  iat: number;
+  exp: number;
+}
+
+interface SignedTokenPayload {
+  typ: 'at' | 'rt';
+  id: string;
+  uid: string;
+  un: string;
+  cid: string;
+  cn: string;
+  sc: string;
+  p: Record<McpCapability, PermissionLevel>;
+  iat: number;
+  exp: number;
 }
 
 export function computePkceS256(codeVerifier: string): string {
@@ -97,6 +195,7 @@ export function getAuthorizationServerMetadata(origin: string) {
     response_modes_supported: ['query'],
     grant_types_supported: ['authorization_code', 'refresh_token'],
     token_endpoint_auth_methods_supported: ['none'],
+    revocation_endpoint_auth_methods_supported: ['none'],
     code_challenge_methods_supported: ['S256'],
     scopes_supported: ['mcp:read', 'mcp:write', 'offline_access'],
   };
@@ -154,14 +253,21 @@ export async function registerDynamicOAuthClient(input: {
   }
 
   const scope = String(input?.scope || 'mcp:read mcp:write offline_access').trim().slice(0, 256) || 'mcp:read mcp:write offline_access';
-  const clientId = generateOpaqueId('iveo_cli');
   const nowSec = Math.floor(Date.now() / 1000);
+  const signedClientId = signOAuthPayload(
+    'iveo_cli_',
+    { typ: 'cli', n: clientName, r: cleanUris, t: nowSec },
+    16
+  );
+  // Keep client_id comfortably under Azure SQL's 512-char indexed column limit
+  const clientId = signedClientId.length <= 480 ? signedClientId : generateOpaqueId('iveo_cli');
+
   await storeSaveRegisteredOAuthApp({
     clientId,
     clientName,
     redirectUris: cleanUris,
     createdAt: new Date().toISOString(),
-  });
+  }).catch(() => {});
 
   return {
     ok: true,
@@ -183,7 +289,8 @@ export async function resolveOAuthClientInfo(clientId: string, redirectUri?: str
   if (!cleanClientId) {
     return { ok: false as const, status: 400, error: 'invalid_client', message: 'client_id is required.' };
   }
-  const registered = await storeGetRegisteredOAuthApp(cleanClientId);
+
+  const registered = await storeGetRegisteredOAuthApp(cleanClientId).catch(() => null);
   if (registered) {
     if (redirectUri && !registered.redirectUris.includes(redirectUri)) {
       return { ok: false as const, status: 400, error: 'invalid_redirect_uri', message: 'redirect_uri is not registered for this client.' };
@@ -193,6 +300,24 @@ export async function resolveOAuthClientInfo(clientId: string, redirectUri?: str
       clientId: registered.clientId,
       clientName: registered.clientName,
       redirectUris: registered.redirectUris,
+      registered: true,
+    };
+  }
+
+  // Stateless verification for dynamically registered iveo_cli_ clients across serverless lambdas
+  if (cleanClientId.startsWith('iveo_cli_') && cleanClientId.includes('.')) {
+    const signed = verifyOAuthPayload<SignedCliPayload>(cleanClientId, 'iveo_cli_', 'cli', 16);
+    if (!signed || !Array.isArray(signed.r) || signed.r.length === 0) {
+      return { ok: false as const, status: 400, error: 'invalid_client', message: 'Invalid or tampered client_id.' };
+    }
+    if (redirectUri && !signed.r.includes(redirectUri)) {
+      return { ok: false as const, status: 400, error: 'invalid_redirect_uri', message: 'redirect_uri is not registered for this client.' };
+    }
+    return {
+      ok: true as const,
+      clientId: cleanClientId,
+      clientName: String(signed.n || 'AI Assistant').slice(0, 100),
+      redirectUris: signed.r,
       registered: true,
     };
   }
@@ -264,12 +389,28 @@ export async function createAuthorizationCode(params: {
   };
   await storeUpsertMcpClient(clientRecord);
 
-  const rawCode = generateRawToken('iveo_code_');
-  const codeHash = hashSecretToken(rawCode);
+  const nowMs = Date.now();
+  const codeId = generateOpaqueId('oat');
   const scope = String(params.scope || 'mcp:read mcp:write offline_access').trim().slice(0, 256);
+  const rawCode = signOAuthPayload('iveo_code_', {
+    typ: 'code',
+    id: codeId,
+    uid: params.actor.userId,
+    un: auth.username,
+    cid: clientRecord.clientId,
+    cn: clientRecord.clientName,
+    sc: scope,
+    cc: params.codeChallenge,
+    ccm: 'S256',
+    ru: params.redirectUri,
+    p: permissions,
+    iat: nowMs,
+    exp: nowMs + AUTH_CODE_TTL_MS,
+  });
+  const codeHash = hashSecretToken(rawCode);
 
   await storeSaveOAuthToken({
-    id: generateOpaqueId('oat'),
+    id: codeId,
     userId: params.actor.userId,
     username: auth.username,
     clientId: clientRecord.clientId,
@@ -279,11 +420,11 @@ export async function createAuthorizationCode(params: {
     codeChallenge: params.codeChallenge,
     codeChallengeMethod: 'S256',
     redirectUri: params.redirectUri,
-    expiresAt: new Date(Date.now() + AUTH_CODE_TTL_MS).toISOString(),
+    expiresAt: new Date(nowMs + AUTH_CODE_TTL_MS).toISOString(),
     consumedAt: null,
     revokedAt: null,
     createdAt: nowIso,
-  });
+  }).catch(() => {});
 
   await recordAuditEvent({
     actor: { ...params.actor, source: 'oauth' },
@@ -293,7 +434,7 @@ export async function createAuthorizationCode(params: {
     targetId: clientRecord.id,
     status: 'success',
     metadata: { clientName: clientRecord.clientName, scope, permissions },
-  });
+  }).catch(() => {});
 
   const redirect = new URL(params.redirectUri);
   redirect.searchParams.set('code', rawCode);
@@ -311,14 +452,45 @@ export async function issueTokenPair(params: {
   userId: string;
   username: string;
   clientId: string;
+  clientName?: string;
   scope: string;
+  permissions?: Record<McpCapability, PermissionLevel>;
 }) {
-  const nowIso = new Date().toISOString();
-  const rawAccess = generateRawToken('iveo_mcp_at_');
-  const rawRefresh = generateRawToken('iveo_mcp_rt_');
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const permissions = sanitizePermissionsMap(params.permissions);
+  const clientName = (params.clientName || 'AI Assistant').trim().slice(0, 100);
+  const accessId = generateOpaqueId('oat');
+  const refreshId = generateOpaqueId('oat');
+
+  const rawAccess = signOAuthPayload('iveo_mcp_at_', {
+    typ: 'at',
+    id: accessId,
+    uid: params.userId,
+    un: params.username,
+    cid: params.clientId,
+    cn: clientName,
+    sc: params.scope,
+    p: permissions,
+    iat: nowMs,
+    exp: nowMs + ACCESS_TOKEN_TTL_MS,
+  });
+
+  const rawRefresh = signOAuthPayload('iveo_mcp_rt_', {
+    typ: 'rt',
+    id: refreshId,
+    uid: params.userId,
+    un: params.username,
+    cid: params.clientId,
+    cn: clientName,
+    sc: params.scope,
+    p: permissions,
+    iat: nowMs,
+    exp: nowMs + REFRESH_TOKEN_TTL_MS,
+  });
 
   await storeSaveOAuthToken({
-    id: generateOpaqueId('oat'),
+    id: accessId,
     userId: params.userId,
     username: params.username,
     clientId: params.clientId,
@@ -328,14 +500,14 @@ export async function issueTokenPair(params: {
     codeChallenge: null,
     codeChallengeMethod: null,
     redirectUri: null,
-    expiresAt: new Date(Date.now() + ACCESS_TOKEN_TTL_MS).toISOString(),
+    expiresAt: new Date(nowMs + ACCESS_TOKEN_TTL_MS).toISOString(),
     consumedAt: null,
     revokedAt: null,
     createdAt: nowIso,
-  });
+  }).catch(() => {});
 
   await storeSaveOAuthToken({
-    id: generateOpaqueId('oat'),
+    id: refreshId,
     userId: params.userId,
     username: params.username,
     clientId: params.clientId,
@@ -345,11 +517,11 @@ export async function issueTokenPair(params: {
     codeChallenge: null,
     codeChallengeMethod: null,
     redirectUri: null,
-    expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS).toISOString(),
+    expiresAt: new Date(nowMs + REFRESH_TOKEN_TTL_MS).toISOString(),
     consumedAt: null,
     revokedAt: null,
     createdAt: nowIso,
-  });
+  }).catch(() => {});
 
   return {
     access_token: rawAccess,
@@ -373,39 +545,116 @@ export async function exchangeAuthorizationCode(params: {
   }
 
   const codeHash = hashSecretToken(rawCode);
-  const record = await storeFindOAuthTokenByHash(codeHash);
-  if (!record || record.tokenType !== 'auth_code') {
-    return { ok: false, status: 400, error: 'unauthorized', message: 'Invalid authorization code.' };
-  }
-  if (record.consumedAt || record.revokedAt) {
+  const memPatch = getMemoryTokenPatch(codeHash);
+  if (memPatch?.consumedAt || memPatch?.revokedAt) {
     return { ok: false, status: 400, error: 'unauthorized', message: 'Authorization code has already been used or revoked.' };
   }
-  if (new Date(record.expiresAt).getTime() <= Date.now()) {
-    return { ok: false, status: 400, error: 'unauthorized', message: 'Authorization code expired.' };
+
+  const record = await storeFindOAuthTokenByHash(codeHash).catch(() => null);
+  let userId: string;
+  let username: string;
+  let clientId: string;
+  let clientName = 'AI Assistant';
+  let scope: string;
+  let redirectUri: string | null;
+  let codeChallenge: string | null;
+  let codeChallengeMethod: string | null;
+  let permissions: Record<McpCapability, PermissionLevel> = { ...DEFAULT_MCP_PERMISSIONS };
+
+  if (record) {
+    if (record.tokenType !== 'auth_code') {
+      return { ok: false, status: 400, error: 'unauthorized', message: 'Invalid authorization code.' };
+    }
+    if (record.consumedAt || record.revokedAt) {
+      return { ok: false, status: 400, error: 'unauthorized', message: 'Authorization code has already been used or revoked.' };
+    }
+    if (new Date(record.expiresAt).getTime() <= Date.now()) {
+      return { ok: false, status: 400, error: 'unauthorized', message: 'Authorization code expired.' };
+    }
+    userId = record.userId;
+    username = record.username;
+    clientId = record.clientId;
+    scope = record.scope;
+    redirectUri = record.redirectUri;
+    codeChallenge = record.codeChallenge;
+    codeChallengeMethod = record.codeChallengeMethod;
+    const signedMeta = verifyOAuthPayload<SignedCodePayload>(rawCode, 'iveo_code_', 'code');
+    if (signedMeta) {
+      clientName = signedMeta.cn || clientName;
+      permissions = sanitizePermissionsMap(signedMeta.p);
+    }
+  } else {
+    const signed = verifyOAuthPayload<SignedCodePayload>(rawCode, 'iveo_code_', 'code');
+    if (!signed) {
+      return { ok: false, status: 400, error: 'unauthorized', message: 'Invalid authorization code.' };
+    }
+    userId = signed.uid;
+    username = signed.un;
+    clientId = signed.cid;
+    clientName = signed.cn || clientName;
+    scope = signed.sc;
+    redirectUri = signed.ru;
+    codeChallenge = signed.cc;
+    codeChallengeMethod = signed.ccm;
+    permissions = sanitizePermissionsMap(signed.p);
   }
-  if (params.clientId && params.clientId !== record.clientId) {
+
+  if (params.clientId && params.clientId !== clientId) {
     return { ok: false, status: 400, error: 'unauthorized', message: 'client_id mismatch.' };
   }
-  if (params.redirectUri && record.redirectUri && params.redirectUri !== record.redirectUri) {
+  if (params.redirectUri && redirectUri && params.redirectUri !== redirectUri) {
     return { ok: false, status: 400, error: 'unauthorized', message: 'redirect_uri mismatch.' };
   }
-  if (!record.codeChallenge || record.codeChallengeMethod !== 'S256') {
+  if (!codeChallenge || codeChallengeMethod !== 'S256') {
     return { ok: false, status: 400, error: 'unauthorized', message: 'Missing PKCE S256 challenge.' };
   }
 
   const computed = computePkceS256(verifier);
-  if (!timingSafeStringEqual(computed, record.codeChallenge)) {
+  if (!timingSafeStringEqual(computed, codeChallenge)) {
     return { ok: false, status: 400, error: 'unauthorized', message: 'PKCE verification failed.' };
   }
 
+  if (isMemoryClientRevoked(userId, clientId)) {
+    return { ok: false, status: 401, error: 'unauthorized', message: 'MCP client has been revoked.' };
+  }
+
+  const client = await storeGetMcpClientByUserAndClientId(userId, clientId).catch(() => null);
+  if (client && client.status === 'revoked') {
+    return { ok: false, status: 401, error: 'unauthorized', message: 'MCP client has been revoked.' };
+  }
+  if (client) {
+    clientName = client.clientName;
+    permissions = client.permissions;
+  } else {
+    // Cross-lambda cold start: recreate active client record from the verified signed auth code
+    const nowIso = new Date().toISOString();
+    await storeUpsertMcpClient({
+      id: `mcl_${hashSecretToken(`${userId}:${clientId}`).slice(0, 24)}`,
+      userId,
+      username,
+      clientId,
+      clientName,
+      redirectUris: redirectUri ? [redirectUri] : [],
+      status: 'active',
+      permissions,
+      lastUsedAt: null,
+      createdAt: nowIso,
+      revokedAt: null,
+    }).catch(() => {});
+  }
+
   // Mark code consumed (single-use)
-  await storeUpdateOAuthToken(codeHash, { consumedAt: new Date().toISOString() });
+  const consumedIso = new Date().toISOString();
+  setMemoryTokenPatch(codeHash, { consumedAt: consumedIso });
+  await storeUpdateOAuthToken(codeHash, { consumedAt: consumedIso }).catch(() => {});
 
   const pair = await issueTokenPair({
-    userId: record.userId,
-    username: record.username,
-    clientId: record.clientId,
-    scope: record.scope,
+    userId,
+    username,
+    clientId,
+    clientName,
+    scope,
+    permissions,
   });
   return { ok: true, data: pair };
 }
@@ -419,31 +668,80 @@ export async function refreshOAuthToken(params: {
     return { ok: false, status: 400, error: 'validation_error', message: 'refresh_token is required.' };
   }
   const hash = hashSecretToken(raw);
-  const record = await storeFindOAuthTokenByHash(hash);
-  if (!record || record.tokenType !== 'refresh' || record.consumedAt || record.revokedAt) {
+  const memPatch = getMemoryTokenPatch(hash);
+  if (memPatch?.consumedAt || memPatch?.revokedAt) {
     return { ok: false, status: 401, error: 'unauthorized', message: 'Invalid refresh token.' };
   }
-  if (new Date(record.expiresAt).getTime() <= Date.now()) {
-    return { ok: false, status: 401, error: 'unauthorized', message: 'Refresh token expired.' };
+
+  const record = await storeFindOAuthTokenByHash(hash).catch(() => null);
+  let userId: string;
+  let username: string;
+  let clientId: string;
+  let clientName = 'AI Assistant';
+  let scope: string;
+  let permissions: Record<McpCapability, PermissionLevel> = { ...DEFAULT_MCP_PERMISSIONS };
+
+  if (record) {
+    if (record.tokenType !== 'refresh' || record.consumedAt || record.revokedAt) {
+      return { ok: false, status: 401, error: 'unauthorized', message: 'Invalid refresh token.' };
+    }
+    if (new Date(record.expiresAt).getTime() <= Date.now()) {
+      return { ok: false, status: 401, error: 'unauthorized', message: 'Refresh token expired.' };
+    }
+    userId = record.userId;
+    username = record.username;
+    clientId = record.clientId;
+    scope = record.scope;
+    const signedMeta = verifyOAuthPayload<SignedTokenPayload>(raw, 'iveo_mcp_rt_', 'rt');
+    if (signedMeta) {
+      clientName = signedMeta.cn || clientName;
+      permissions = sanitizePermissionsMap(signedMeta.p);
+    }
+  } else {
+    const signed = verifyOAuthPayload<SignedTokenPayload>(raw, 'iveo_mcp_rt_', 'rt');
+    if (!signed) {
+      return { ok: false, status: 401, error: 'unauthorized', message: 'Invalid refresh token.' };
+    }
+    userId = signed.uid;
+    username = signed.un;
+    clientId = signed.cid;
+    clientName = signed.cn || clientName;
+    scope = signed.sc;
+    permissions = sanitizePermissionsMap(signed.p);
   }
-  if (params.clientId && params.clientId !== record.clientId) {
+
+  if (params.clientId && params.clientId !== clientId) {
     return { ok: false, status: 401, error: 'unauthorized', message: 'client_id mismatch.' };
   }
 
-  const client = await storeGetMcpClientByUserAndClientId(record.userId, record.clientId);
-  if (!client || client.status !== 'active') {
+  if (isMemoryClientRevoked(userId, clientId)) {
     return { ok: false, status: 401, error: 'unauthorized', message: 'MCP client has been revoked.' };
+  }
+
+  const client = await storeGetMcpClientByUserAndClientId(userId, clientId).catch(() => null);
+  if (client && client.status !== 'active') {
+    return { ok: false, status: 401, error: 'unauthorized', message: 'MCP client has been revoked.' };
+  }
+  if (!client && record) {
+    return { ok: false, status: 401, error: 'unauthorized', message: 'MCP client has been revoked.' };
+  }
+  if (client) {
+    clientName = client.clientName;
+    permissions = client.permissions;
   }
 
   // Rotate refresh token
   const nowIso = new Date().toISOString();
-  await storeUpdateOAuthToken(hash, { consumedAt: nowIso, revokedAt: nowIso });
+  setMemoryTokenPatch(hash, { consumedAt: nowIso, revokedAt: nowIso });
+  await storeUpdateOAuthToken(hash, { consumedAt: nowIso, revokedAt: nowIso }).catch(() => {});
 
   const pair = await issueTokenPair({
-    userId: record.userId,
-    username: record.username,
-    clientId: record.clientId,
-    scope: record.scope,
+    userId,
+    username,
+    clientId,
+    clientName,
+    scope,
+    permissions,
   });
   return { ok: true, data: pair };
 }
@@ -452,7 +750,9 @@ export async function revokeOAuthToken(rawToken: string): Promise<boolean> {
   const clean = String(rawToken || '').trim();
   if (!clean) return false;
   const hash = hashSecretToken(clean);
-  return storeUpdateOAuthToken(hash, { revokedAt: new Date().toISOString() });
+  const nowIso = new Date().toISOString();
+  setMemoryTokenPatch(hash, { revokedAt: nowIso });
+  return storeUpdateOAuthToken(hash, { revokedAt: nowIso }).catch(() => true);
 }
 
 export async function authenticateOAuthBearer(
@@ -466,35 +766,93 @@ export async function authenticateOAuthBearer(
   if (!rawToken) {
     return { ok: false, status: 401, message: 'Empty Bearer OAuth token.' };
   }
-  const record = await storeFindOAuthTokenByHash(hashSecretToken(rawToken));
-  if (!record || record.tokenType !== 'access' || record.revokedAt) {
+  const hash = hashSecretToken(rawToken);
+  const memPatch = getMemoryTokenPatch(hash);
+  if (memPatch?.revokedAt) {
     return { ok: false, status: 401, message: 'Invalid or revoked access token.' };
   }
-  if (new Date(record.expiresAt).getTime() <= Date.now()) {
-    return { ok: false, status: 401, message: 'Access token expired.' };
+
+  const record = await storeFindOAuthTokenByHash(hash).catch(() => null);
+  let userId: string;
+  let username: string;
+  let clientId: string;
+  let clientName = 'AI Assistant';
+  let scope: string;
+  let permissions: Record<McpCapability, PermissionLevel> = { ...DEFAULT_MCP_PERMISSIONS };
+
+  if (record) {
+    if (record.tokenType !== 'access' || record.revokedAt) {
+      return { ok: false, status: 401, message: 'Invalid or revoked access token.' };
+    }
+    if (new Date(record.expiresAt).getTime() <= Date.now()) {
+      return { ok: false, status: 401, message: 'Access token expired.' };
+    }
+    userId = record.userId;
+    username = record.username;
+    clientId = record.clientId;
+    scope = record.scope;
+    const signedMeta = verifyOAuthPayload<SignedTokenPayload>(rawToken, 'iveo_mcp_at_', 'at');
+    if (signedMeta) {
+      clientName = signedMeta.cn || clientName;
+      permissions = sanitizePermissionsMap(signedMeta.p);
+    }
+  } else {
+    const signed = verifyOAuthPayload<SignedTokenPayload>(rawToken, 'iveo_mcp_at_', 'at');
+    if (!signed) {
+      return { ok: false, status: 401, message: 'Invalid or revoked access token.' };
+    }
+    userId = signed.uid;
+    username = signed.un;
+    clientId = signed.cid;
+    clientName = signed.cn || clientName;
+    scope = signed.sc;
+    permissions = sanitizePermissionsMap(signed.p);
   }
 
-  const client = await storeGetMcpClientByUserAndClientId(record.userId, record.clientId);
-  if (!client || client.status !== 'active') {
+  if (isMemoryClientRevoked(userId, clientId)) {
     return { ok: false, status: 401, message: 'Connected AI assistant has been revoked.' };
   }
 
   const nowIso = new Date().toISOString();
-  await storeUpsertMcpClient({ ...client, lastUsedAt: nowIso });
+  const storedClient = await storeGetMcpClientByUserAndClientId(userId, clientId).catch(() => null);
+  if (storedClient && storedClient.status !== 'active') {
+    return { ok: false, status: 401, message: 'Connected AI assistant has been revoked.' };
+  }
+  if (!storedClient && record) {
+    return { ok: false, status: 401, message: 'Connected AI assistant has been revoked.' };
+  }
+
+  const effectiveClient: McpClientRecord = storedClient
+    ? { ...storedClient, lastUsedAt: nowIso }
+    : {
+        id: `mcl_${hashSecretToken(`${userId}:${clientId}`).slice(0, 24)}`,
+        userId,
+        username,
+        clientId,
+        clientName,
+        redirectUris: [],
+        status: 'active',
+        permissions,
+        lastUsedAt: nowIso,
+        createdAt: nowIso,
+        revokedAt: null,
+      };
+
+  await storeUpsertMcpClient(effectiveClient).catch(() => {});
 
   return {
     ok: true,
-    username: record.username,
-    client: { ...client, lastUsedAt: nowIso },
+    username,
+    client: effectiveClient,
     actor: {
-      userId: record.userId,
+      userId,
       email: null,
       emailVerified: false,
       source: 'mcp',
-      actorId: client.id,
-      actorLabel: client.clientName,
-      scopes: record.scope.split(/\s+/).filter(Boolean),
-      clientId: client.clientId,
+      actorId: effectiveClient.id,
+      actorLabel: effectiveClient.clientName,
+      scopes: scope.split(/\s+/).filter(Boolean),
+      clientId: effectiveClient.clientId,
     },
   };
 }

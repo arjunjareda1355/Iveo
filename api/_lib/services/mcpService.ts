@@ -468,13 +468,18 @@ export async function handleMcpRpc(params: {
   }
 
   if (method === 'initialize') {
+    const requestedVersion = String(rpcParams.protocolVersion || '').trim();
+    const supportedVersions = ['2025-11-25', '2025-06-18', '2025-03-26'];
+    const negotiatedVersion = supportedVersions.includes(requestedVersion)
+      ? requestedVersion
+      : '2025-03-26';
     return {
       status: 200,
       payload: {
         jsonrpc: '2.0',
         id,
         result: {
-          protocolVersion: '2025-03-26',
+          protocolVersion: negotiatedVersion,
           capabilities: { tools: {} },
           serverInfo: {
             name: 'iveo-mcp',
@@ -486,11 +491,12 @@ export async function handleMcpRpc(params: {
     };
   }
 
-  if (method === 'notifications/initialized' || method === 'ping') {
-    return {
-      status: 200,
-      payload: method === 'ping' ? { jsonrpc: '2.0', id, result: {} } : null,
-    };
+  if (method === 'ping') {
+    return { status: 200, payload: { jsonrpc: '2.0', id, result: {} } };
+  }
+
+  if (method.startsWith('notifications/') || (body?.id === undefined && method)) {
+    return { status: 202, payload: null };
   }
 
   if (method === 'tools/list') {

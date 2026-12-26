@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import sql from 'mssql';
 import { getAzureSqlPool } from '../azureSql.ts';
@@ -28,24 +29,89 @@ export const MAX_REVISIONS_PER_USER = 100;
 export const MAX_AUDIT_ENTRIES_PER_USER = 500;
 export const MAX_SNAPSHOTS_PER_USER = 50;
 
+// In-memory mirrors keep serverless read-only environments functional and enforce
+// immediate single-use / revocation within warm instances even if Azure SQL is unset.
+const memoryStore = new Map<string, string>();
+const memoryTokenPatches = new Map<string, { consumedAt?: string | null; revokedAt?: string | null }>();
+const memoryRevokedClients = new Set<string>();
+let fallbackTmpDirActive = false;
+
+export function getMemoryTokenPatch(tokenHash: string): { consumedAt?: string | null; revokedAt?: string | null } | null {
+  return memoryTokenPatches.get(tokenHash) || null;
+}
+
+export function setMemoryTokenPatch(
+  tokenHash: string,
+  patch: { consumedAt?: string | null; revokedAt?: string | null }
+): void {
+  const prev = memoryTokenPatches.get(tokenHash) || {};
+  memoryTokenPatches.set(tokenHash, {
+    ...prev,
+    ...(patch.consumedAt !== undefined ? { consumedAt: patch.consumedAt } : {}),
+    ...(patch.revokedAt !== undefined ? { revokedAt: patch.revokedAt } : {}),
+  });
+  if (memoryTokenPatches.size > 5000) {
+    const oldestKey = memoryTokenPatches.keys().next().value;
+    if (oldestKey) memoryTokenPatches.delete(oldestKey);
+  }
+}
+
+export function isMemoryClientRevoked(userId: string, clientId: string): boolean {
+  return memoryRevokedClients.has(`${userId}::${clientId}`);
+}
+
+function markMemoryClientStatus(userId: string, clientId: string, status: 'active' | 'revoked'): void {
+  const key = `${userId}::${clientId}`;
+  if (status === 'revoked') {
+    memoryRevokedClients.add(key);
+  } else {
+    memoryRevokedClients.delete(key);
+  }
+}
+
 function getDataDir(): string {
   const custom = process.env.IVEO_DATA_DIR?.trim() || process.env.LOCAL_DATA_DIR?.trim();
   return custom ? path.resolve(custom) : path.resolve(process.cwd(), 'data');
 }
 
 function getPlatformDir(): string {
-  const dir = path.join(getDataDir(), 'platform');
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
+  if (fallbackTmpDirActive) {
+    const tmpDir = path.join(os.tmpdir(), 'iveo-platform');
+    if (!fs.existsSync(tmpDir)) {
+      fs.mkdirSync(tmpDir, { recursive: true });
+    }
+    return tmpDir;
   }
-  return dir;
+  const dir = path.join(getDataDir(), 'platform');
+  try {
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    return dir;
+  } catch {
+    fallbackTmpDirActive = true;
+    const tmpDir = path.join(os.tmpdir(), 'iveo-platform');
+    if (!fs.existsSync(tmpDir)) {
+      fs.mkdirSync(tmpDir, { recursive: true });
+    }
+    return tmpDir;
+  }
 }
 
 function readStoreFile<T>(fileName: string, fallback: T): T {
+  const cached = memoryStore.get(fileName);
+  if (cached !== undefined) {
+    try {
+      return JSON.parse(cached) as T;
+    } catch {
+      return fallback;
+    }
+  }
   try {
     const file = path.join(getPlatformDir(), fileName);
     if (!fs.existsSync(file)) return fallback;
     const raw = fs.readFileSync(file, 'utf8');
+    memoryStore.set(fileName, raw);
     const parsed = JSON.parse(raw);
     return parsed as T;
   } catch {
@@ -54,11 +120,38 @@ function readStoreFile<T>(fileName: string, fallback: T): T {
 }
 
 function writeStoreFileAtomic<T>(fileName: string, data: T): void {
-  const dir = getPlatformDir();
-  const target = path.join(dir, fileName);
-  const tmp = `${target}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 });
-  fs.renameSync(tmp, target);
+  const serialized = JSON.stringify(data, null, 2);
+  memoryStore.set(fileName, serialized);
+
+  const attemptWrite = (dir: string) => {
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const target = path.join(dir, fileName);
+    const tmp = `${target}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    fs.writeFileSync(tmp, serialized, { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, target);
+  };
+
+  try {
+    attemptWrite(getPlatformDir());
+  } catch (err: any) {
+    const code = String(err?.code || '');
+    if (code === 'EROFS' || code === 'EACCES' || code === 'EPERM' || code === 'ENOENT') {
+      fallbackTmpDirActive = true;
+      try {
+        attemptWrite(path.join(os.tmpdir(), 'iveo-platform'));
+      } catch {
+        // Keep in-memory copy so serverless read-only environments never return 500
+      }
+      return;
+    }
+    try {
+      attemptWrite(path.join(os.tmpdir(), 'iveo-platform'));
+    } catch {
+      // Keep in-memory copy
+    }
+  }
 }
 
 function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
@@ -182,7 +275,7 @@ export async function ensurePlatformSchema(pool: sql.ConnectionPool): Promise<vo
         id NVARCHAR(128) NOT NULL PRIMARY KEY,
         user_id NVARCHAR(128) NOT NULL,
         username NVARCHAR(64) NOT NULL,
-        client_id NVARCHAR(128) NOT NULL,
+        client_id NVARCHAR(512) NOT NULL,
         client_name NVARCHAR(128) NOT NULL,
         redirect_uris_json NVARCHAR(MAX) NOT NULL,
         status NVARCHAR(32) NOT NULL DEFAULT 'active',
@@ -195,6 +288,18 @@ export async function ensurePlatformSchema(pool: sql.ConnectionPool): Promise<vo
       CREATE INDEX IX_iveo_mcp_clients_client_id ON iveo_mcp_clients(client_id);
     END
 
+    -- OAuth Dynamic Client Registrations (site-owned OAuth 2.1)
+    IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='iveo_oauth_registered_apps' AND xtype='U')
+    BEGIN
+      CREATE TABLE iveo_oauth_registered_apps (
+        client_id_hash NVARCHAR(64) NOT NULL PRIMARY KEY,
+        client_id NVARCHAR(MAX) NOT NULL,
+        client_name NVARCHAR(128) NOT NULL,
+        redirect_uris_json NVARCHAR(MAX) NOT NULL,
+        created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
+      );
+    END
+
     -- OAuth Tokens (SHA-256 hashes only; never raw tokens)
     IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='iveo_oauth_tokens' AND xtype='U')
     BEGIN
@@ -202,7 +307,7 @@ export async function ensurePlatformSchema(pool: sql.ConnectionPool): Promise<vo
         id NVARCHAR(128) NOT NULL PRIMARY KEY,
         user_id NVARCHAR(128) NOT NULL,
         username NVARCHAR(64) NOT NULL,
-        client_id NVARCHAR(128) NOT NULL,
+        client_id NVARCHAR(512) NOT NULL,
         token_type NVARCHAR(32) NOT NULL,
         token_hash NVARCHAR(128) NOT NULL UNIQUE,
         scope NVARCHAR(512) NOT NULL,
@@ -225,7 +330,7 @@ export async function ensurePlatformSchema(pool: sql.ConnectionPool): Promise<vo
         id NVARCHAR(128) NOT NULL PRIMARY KEY,
         user_id NVARCHAR(128) NOT NULL,
         username NVARCHAR(64) NOT NULL,
-        client_id NVARCHAR(128) NOT NULL,
+        client_id NVARCHAR(512) NOT NULL,
         client_name NVARCHAR(128) NOT NULL,
         tool_name NVARCHAR(128) NOT NULL,
         capability NVARCHAR(64) NOT NULL,
@@ -341,6 +446,10 @@ export async function ensurePlatformSchema(pool: sql.ConnectionPool): Promise<vo
 
 export function resetPlatformSchemaCacheForTests(): void {
   platformSchemaEnsured = false;
+  memoryStore.clear();
+  memoryTokenPatches.clear();
+  memoryRevokedClients.clear();
+  fallbackTmpDirActive = false;
 }
 
 // =====================================================================
@@ -809,6 +918,7 @@ export async function storeUpsertMcpClient(record: McpClientRecord): Promise<Mcp
     username: cleanUser,
     permissions: { ...DEFAULT_MCP_PERMISSIONS, ...record.permissions },
   };
+  markMemoryClientStatus(normalized.userId, normalized.clientId, normalized.status);
   const pool = await getAzureSqlPool();
 
   if (pool) {
@@ -817,7 +927,7 @@ export async function storeUpsertMcpClient(record: McpClientRecord): Promise<Mcp
     req.input('id', sql.NVarChar(128), normalized.id);
     req.input('userId', sql.NVarChar(128), normalized.userId);
     req.input('username', sql.NVarChar(64), cleanUser);
-    req.input('clientId', sql.NVarChar(128), normalized.clientId);
+    req.input('clientId', sql.NVarChar(512), normalized.clientId.slice(0, 512));
     req.input('clientName', sql.NVarChar(128), normalized.clientName.slice(0, 128));
     req.input('redirectUrisJson', sql.NVarChar(sql.MAX), JSON.stringify(normalized.redirectUris));
     req.input('status', sql.NVarChar(32), normalized.status);
@@ -891,7 +1001,7 @@ export async function storeSaveOAuthToken(record: OAuthTokenRecord): Promise<OAu
     req.input('id', sql.NVarChar(128), record.id);
     req.input('userId', sql.NVarChar(128), record.userId);
     req.input('username', sql.NVarChar(64), safeUsername(record.username));
-    req.input('clientId', sql.NVarChar(128), record.clientId);
+    req.input('clientId', sql.NVarChar(512), record.clientId.slice(0, 512));
     req.input('tokenType', sql.NVarChar(32), record.tokenType);
     req.input('tokenHash', sql.NVarChar(128), record.tokenHash);
     req.input('scope', sql.NVarChar(512), record.scope);
@@ -962,7 +1072,7 @@ export async function storeInsertPendingAction(record: PendingActionRecord): Pro
     req.input('id', sql.NVarChar(128), normalized.id);
     req.input('userId', sql.NVarChar(128), normalized.userId);
     req.input('username', sql.NVarChar(64), normalized.username);
-    req.input('clientId', sql.NVarChar(128), normalized.clientId);
+    req.input('clientId', sql.NVarChar(512), normalized.clientId.slice(0, 512));
     req.input('clientName', sql.NVarChar(128), normalized.clientName);
     req.input('toolName', sql.NVarChar(128), normalized.toolName);
     req.input('capability', sql.NVarChar(64), normalized.capability);
@@ -1307,6 +1417,7 @@ export async function storeUpdateOAuthToken(
   tokenHash: string,
   patch: { consumedAt?: string | null; revokedAt?: string | null }
 ): Promise<boolean> {
+  setMemoryTokenPatch(tokenHash, patch);
   const pool = await getAzureSqlPool();
   if (pool) {
     await ensurePlatformSchema(pool);
@@ -1328,7 +1439,7 @@ export async function storeUpdateOAuthToken(
 
   const all = readStoreFile<OAuthTokenRecord[]>('oauth_tokens_store.json', []);
   const idx = all.findIndex((t) => t.tokenHash === tokenHash);
-  if (idx < 0) return false;
+  if (idx < 0) return true;
   all[idx] = {
     ...all[idx],
     ...(patch.consumedAt !== undefined ? { consumedAt: patch.consumedAt } : {}),
@@ -1339,13 +1450,14 @@ export async function storeUpdateOAuthToken(
 }
 
 export async function storeRevokeOAuthTokensForClient(userId: string, clientId: string): Promise<number> {
+  markMemoryClientStatus(userId, clientId, 'revoked');
   const nowIso = new Date().toISOString();
   const pool = await getAzureSqlPool();
   if (pool) {
     await ensurePlatformSchema(pool);
     const req = pool.request();
     req.input('userId', sql.NVarChar(128), userId);
-    req.input('clientId', sql.NVarChar(128), clientId);
+    req.input('clientId', sql.NVarChar(512), clientId.slice(0, 512));
     req.input('revokedAt', sql.DateTime2, new Date(nowIso));
     const res = await req.query(`
       UPDATE iveo_oauth_tokens
@@ -1360,6 +1472,7 @@ export async function storeRevokeOAuthTokensForClient(userId: string, clientId: 
   for (let i = 0; i < all.length; i++) {
     if (all[i].userId === userId && all[i].clientId === clientId && !all[i].revokedAt) {
       all[i] = { ...all[i], revokedAt: nowIso };
+      setMemoryTokenPatch(all[i].tokenHash, { revokedAt: nowIso });
       count++;
     }
   }
@@ -1547,6 +1660,31 @@ export interface RegisteredOAuthApp {
 }
 
 export async function storeSaveRegisteredOAuthApp(app: RegisteredOAuthApp): Promise<RegisteredOAuthApp> {
+  const pool = await getAzureSqlPool();
+  if (pool) {
+    await ensurePlatformSchema(pool);
+    const req = pool.request();
+    const clientIdHash = hashSecretToken(app.clientId);
+    req.input('clientIdHash', sql.NVarChar(64), clientIdHash);
+    req.input('clientId', sql.NVarChar(sql.MAX), app.clientId);
+    req.input('clientName', sql.NVarChar(128), app.clientName.slice(0, 128));
+    req.input('redirectUrisJson', sql.NVarChar(sql.MAX), JSON.stringify(app.redirectUris));
+    req.input('createdAt', sql.DateTime2, new Date(app.createdAt));
+    await req.query(`
+      IF EXISTS (SELECT 1 FROM iveo_oauth_registered_apps WHERE client_id_hash = @clientIdHash)
+        UPDATE iveo_oauth_registered_apps
+        SET client_name = @clientName,
+            redirect_uris_json = @redirectUrisJson
+        WHERE client_id_hash = @clientIdHash
+      ELSE
+        INSERT INTO iveo_oauth_registered_apps
+          (client_id_hash, client_id, client_name, redirect_uris_json, created_at)
+        VALUES
+          (@clientIdHash, @clientId, @clientName, @redirectUrisJson, @createdAt)
+    `);
+    return app;
+  }
+
   const all = readStoreFile<Record<string, RegisteredOAuthApp>>('oauth_registered_apps.json', {});
   all[app.clientId] = app;
   writeStoreFileAtomic('oauth_registered_apps.json', all);
@@ -1554,6 +1692,22 @@ export async function storeSaveRegisteredOAuthApp(app: RegisteredOAuthApp): Prom
 }
 
 export async function storeGetRegisteredOAuthApp(clientId: string): Promise<RegisteredOAuthApp | null> {
+  const pool = await getAzureSqlPool();
+  if (pool) {
+    await ensurePlatformSchema(pool);
+    const req = pool.request();
+    req.input('clientIdHash', sql.NVarChar(64), hashSecretToken(clientId));
+    const res = await req.query('SELECT TOP 1 * FROM iveo_oauth_registered_apps WHERE client_id_hash = @clientIdHash');
+    const row = res.recordset?.[0];
+    if (!row) return null;
+    return {
+      clientId: row.client_id,
+      clientName: row.client_name,
+      redirectUris: safeJsonParse(row.redirect_uris_json, []),
+      createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+    };
+  }
+
   const all = readStoreFile<Record<string, RegisteredOAuthApp>>('oauth_registered_apps.json', {});
   return all[clientId] || null;
 }

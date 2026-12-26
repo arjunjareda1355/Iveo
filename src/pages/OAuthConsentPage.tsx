@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Bot, Loader2, ShieldCheck } from 'lucide-react';
+import { Bot, Loader2, LogIn, ShieldCheck } from 'lucide-react';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
+import { useIvioSession } from '../auth/useIvioSession';
 import {
   MCP_CAPABILITY_LABELS,
   platformApi,
@@ -23,6 +24,7 @@ const DEFAULT_PERMS: Record<McpCapability, PermissionLevel> = {
 };
 
 export default function OAuthConsentPage() {
+  const session = useIvioSession();
   const [params] = useSearchParams();
   const clientId = params.get('client_id') || '';
   const redirectUri = params.get('redirect_uri') || '';
@@ -36,6 +38,11 @@ export default function OAuthConsentPage() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const loginUrl = `/login?redirect_url=${encodeURIComponent(`/oauth/consent?${params.toString()}`)}`;
+  const activeHandle = session.username
+    ? `@${String(session.username).replace(/^@+/, '')}`
+    : null;
 
   useEffect(() => {
     if (!clientId || !redirectUri || !codeChallenge || codeChallengeMethod !== 'S256') {
@@ -65,6 +72,7 @@ export default function OAuthConsentPage() {
       });
       const target = new URL(res.redirectUrl);
       if (state) target.searchParams.set('state', state);
+      target.searchParams.set('iss', window.location.origin);
       window.location.href = target.toString();
     } catch (err: any) {
       setError(err?.message || 'Authorization failed. Make sure you are signed in.');
@@ -78,11 +86,14 @@ export default function OAuthConsentPage() {
       const target = new URL(redirectUri);
       target.searchParams.set('error', 'access_denied');
       if (state) target.searchParams.set('state', state);
+      target.searchParams.set('iss', window.location.origin);
       window.location.href = target.toString();
     } catch {
       window.history.back();
     }
   };
+
+  const checking = loading || !session.isLoaded;
 
   return (
     <div className="min-h-screen bg-bg text-ink px-4 py-10 flex items-center justify-center">
@@ -96,12 +107,14 @@ export default function OAuthConsentPage() {
               Authorize {clientName}
             </h1>
             <p className="text-[13px] text-muted mt-1">
-              Choose what this assistant can access on your Iveo page. You can change or revoke access anytime.
+              {activeHandle
+                ? `Choose what this assistant can access on ${activeHandle}. You can change or revoke access anytime.`
+                : 'Choose what this assistant can access on your Iveo page. You can change or revoke access anytime.'}
             </p>
           </div>
         </div>
 
-        {loading ? (
+        {checking ? (
           <div className="py-8 flex items-center justify-center text-muted gap-2 text-[13px]">
             <Loader2 size={15} className="animate-spin" />
             <span>Checking request…</span>
@@ -109,12 +122,30 @@ export default function OAuthConsentPage() {
         ) : error ? (
           <div className="p-4 rounded-[10px] bg-red-50 border border-red-200 text-[13px] text-red-700 flex flex-col gap-2">
             <span>{error}</span>
-            <Link
-              to={`/login?redirect_url=${encodeURIComponent(`/oauth/consent?${params.toString()}`)}`}
-              className="underline font-medium"
-            >
-              Sign in to Iveo
-            </Link>
+            {!session.isSignedIn ? (
+              <Link to={loginUrl} className="underline font-medium">
+                Sign in to Iveo
+              </Link>
+            ) : null}
+          </div>
+        ) : !session.isSignedIn ? (
+          <div className="p-5 rounded-[12px] border border-border bg-surface-2 flex flex-col items-start gap-3">
+            <div className="text-[14px] font-medium">Sign in to Iveo to continue</div>
+            <p className="text-[13px] text-muted">
+              Sign in with your Iveo account to review permissions and connect <strong>{clientName}</strong>.
+            </p>
+            <div className="flex items-center gap-2 pt-1">
+              <Link
+                to={loginUrl}
+                className="inline-flex items-center justify-center h-9 px-4 rounded-[10px] bg-ink text-bg text-[13px] font-medium gap-1.5 hover:opacity-90 transition-opacity"
+              >
+                <LogIn size={14} />
+                <span>Sign in to Iveo</span>
+              </Link>
+              <Button variant="secondary" size="md" onClick={handleDeny}>
+                Cancel
+              </Button>
+            </div>
           </div>
         ) : (
           <>

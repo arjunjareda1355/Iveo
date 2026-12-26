@@ -261,7 +261,11 @@ export async function handleMcpEndpoint(req: any, res: any) {
   const reqPath = String(req.path || req.url || '').toLowerCase();
   const prMetaUrl = reqPath.startsWith('/api/mcp')
     ? `${origin}/.well-known/oauth-protected-resource/api/mcp`
-    : `${origin}/.well-known/oauth-protected-resource`;
+    : `${origin}/.well-known/oauth-protected-resource/mcp`;
+
+  if (method === 'DELETE') {
+    return res.status(204).end();
+  }
 
   if (method === 'GET') {
     const accept = String(req.headers?.accept || '').toLowerCase();
@@ -285,6 +289,22 @@ export async function handleMcpEndpoint(req: any, res: any) {
     return res.status(auth.status).json({ error: 'unauthorized', message: auth.message });
   }
 
+  if (Array.isArray(req.body)) {
+    const responses: any[] = [];
+    for (const item of req.body) {
+      const rpc = await handleMcpRpc({
+        body: item,
+        actor: auth.actor,
+        username: auth.username,
+        client: auth.client,
+        origin,
+      });
+      if (rpc.payload !== null) responses.push(rpc.payload);
+    }
+    if (responses.length === 0) return res.status(202).end();
+    return res.status(200).json(responses);
+  }
+
   const rpc = await handleMcpRpc({
     body: req.body,
     actor: auth.actor,
@@ -294,7 +314,7 @@ export async function handleMcpEndpoint(req: any, res: any) {
   });
 
   if (rpc.payload === null) {
-    return res.status(204).end();
+    return res.status(rpc.status === 202 ? 202 : 204).end();
   }
   return res.status(rpc.status).json(rpc.payload);
 }

@@ -6,5 +6,13 @@
       "https://claude.ai/api/mcp/auth_callback"
     ],
     "createdAt": "2026-12-26T19:32:26.987Z"
+  },
+  "iveo_cli_eyJ0eXAiOiJjbGkiLCJuIjoiU21va2UgVGVzdCIsInIiOlsiaHR0cHM6Ly9jbGF1ZGUuYWkvYXBpL21jcC9hdXRoX2NhbGxiYWNrIl0sInQiOjE3OTgzMTQwNTd9.gBDmaSgDbTPY-JvT1wCaFQ": {
+    "clientId": "iveo_cli_eyJ0eXAiOiJjbGkiLCJuIjoiU21va2UgVGVzdCIsInIiOlsiaHR0cHM6Ly9jbGF1ZGUuYWkvYXBpL21jcC9hdXRoX2NhbGxiYWNrIl0sInQiOjE3OTgzMTQwNTd9.gBDmaSgDbTPY-JvT1wCaFQ",
+    "clientName": "Smoke Test",
+    "redirectUris": [
+      "https://claude.ai/api/mcp/auth_callback"
+    ],
+    "createdAt": "2026-12-26T19:40:57.506Z"
   }
 }

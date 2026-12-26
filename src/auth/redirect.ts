@@ -9,8 +9,8 @@ export function safeRedirectPath(input: string | null | undefined): string | nul
 
   let trimmed = input.trim();
 
-  // Length check
-  if (trimmed.length === 0 || trimmed.length > 512) {
+  // Length check (allow long OAuth consent URLs with PKCE & state parameters)
+  if (trimmed.length === 0 || trimmed.length > 2048) {
     return null;
   }
 
