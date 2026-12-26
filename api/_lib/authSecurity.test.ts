@@ -625,4 +625,88 @@ describe('Phase 1 Authorization & Security Hardening', () => {
       clearClerkActorCacheForTests();
     }
   });
+
+  it('verifies valid RS256 Clerk JWT cryptographically in production when CLERK_SECRET_KEY is unset (no header trust, no admin escalation)', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevVercelEnv = process.env.VERCEL_ENV;
+    const prevSecret = process.env.CLERK_SECRET_KEY;
+    const prevJwtKey = process.env.CLERK_JWT_KEY;
+
+    const cryptoMod = await import('node:crypto');
+    const { privateKey, publicKey } = cryptoMod.generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const pubPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+
+    const signJwt = (payloadObj: Record<string, any>) => {
+      const h = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+      const p = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
+      const sig = cryptoMod.sign('RSA-SHA256', Buffer.from(`${h}.${p}`), privateKey).toString('base64url');
+      return `${h}.${p}.${sig}`;
+    };
+
+    try {
+      delete process.env.CLERK_SECRET_KEY;
+      process.env.VERCEL_ENV = 'production';
+      process.env.CLERK_JWT_KEY = pubPem;
+      clearClerkActorCacheForTests();
+
+      const now = Math.floor(Date.now() / 1000);
+      const validToken = signJwt({
+        sub: ALICE.userId,
+        iss: 'https://clerk.iveo.site',
+        email: 'support@iveo.site',
+        exp: now + 300,
+        nbf: now - 5,
+      });
+
+      const okReq = makeReq({
+        headers: {
+          host: 'iveo.site',
+          authorization: `Bearer ${validToken}`,
+          'x-user-id': BOB.userId,
+          'x-user-email': 'support@iveo.site',
+        },
+      });
+      const actor = await resolveVerifiedRequestActor(okReq);
+      assert.equal(actor.enforced, true);
+      assert.equal(actor.authenticated, true);
+      assert.equal(actor.verifiedByJwt, true);
+      assert.equal(actor.userId, ALICE.userId);
+      // MUST ignore spoofed x-user-id/email and never mark emailVerified on JWKS-only path
+      assert.equal(actor.email, null);
+      assert.equal(actor.emailVerified, false);
+
+      // Expired token MUST fail closed
+      const expiredToken = signJwt({
+        sub: ALICE.userId,
+        iss: 'https://clerk.iveo.site',
+        exp: now - 120,
+      });
+      const expReq = makeReq({
+        headers: { host: 'iveo.site', authorization: `Bearer ${expiredToken}` },
+      });
+      const expActor = await resolveVerifiedRequestActor(expReq);
+      assert.equal(expActor.authenticated, false);
+      assert.equal(expActor.userId, null);
+
+      // Tampered payload MUST fail closed
+      const [h, , s] = validToken.split('.');
+      const tampered = `${h}.${Buffer.from(JSON.stringify({ sub: BOB.userId, iss: 'https://clerk.iveo.site', exp: now + 300 })).toString('base64url')}.${s}`;
+      const tampReq = makeReq({
+        headers: { host: 'iveo.site', authorization: `Bearer ${tampered}` },
+      });
+      const tampActor = await resolveVerifiedRequestActor(tampReq);
+      assert.equal(tampActor.authenticated, false);
+      assert.equal(tampActor.userId, null);
+    } finally {
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+      if (prevVercelEnv === undefined) delete process.env.VERCEL_ENV;
+      else process.env.VERCEL_ENV = prevVercelEnv;
+      if (prevSecret === undefined) delete process.env.CLERK_SECRET_KEY;
+      else process.env.CLERK_SECRET_KEY = prevSecret;
+      if (prevJwtKey === undefined) delete process.env.CLERK_JWT_KEY;
+      else process.env.CLERK_JWT_KEY = prevJwtKey;
+      clearClerkActorCacheForTests();
+    }
+  });
 });
