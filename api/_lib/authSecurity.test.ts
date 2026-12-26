@@ -562,4 +562,67 @@ describe('Phase 1 Authorization & Security Hardening', () => {
     const reservedJson: any = await reservedRes.json();
     assert.equal(reservedJson.available, false);
   });
+
+  it('keeps dev preview JWKS fallback strictly cryptographic and disabled on production/iveo.site', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevVercelEnv = process.env.VERCEL_ENV;
+    const prevSecret = process.env.CLERK_SECRET_KEY;
+
+    try {
+      process.env.CLERK_SECRET_KEY = 'sk_live_test_dummy_key_for_unit_test_000000000000';
+      delete process.env.VERCEL_ENV;
+      process.env.NODE_ENV = 'development';
+      clearClerkActorCacheForTests();
+
+      const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'fake-kid' })).toString('base64url');
+      const payload = Buffer.from(JSON.stringify({
+        sub: BOB.userId,
+        iss: 'https://cosmic-anteater-1143.clerk.accounts.dev',
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      })).toString('base64url');
+      const forgedToken = `${header}.${payload}.forged_signature`;
+
+      // Forged token MUST be rejected even on localhost preview host
+      const localReq = makeReq({
+        headers: {
+          host: 'localhost:3000',
+          authorization: `Bearer ${forgedToken}`,
+          'x-user-id': BOB.userId,
+        },
+      });
+      const localRes = await verifyClerkRequest(localReq);
+      assert.equal(localRes.enforced, true);
+      assert.equal(localRes.userId, null);
+      assert.equal(localRes.verifiedByJwt, false);
+      assert.equal(localRes.error, 'invalid_bearer_token');
+
+      // Production host (iveo.site) MUST reject unverified token without dev fallback
+      const prodHostReq = makeReq({
+        headers: {
+          host: 'iveo.site',
+          authorization: `Bearer ${forgedToken}`,
+        },
+      });
+      const prodHostRes = await verifyClerkRequest(prodHostReq);
+      assert.equal(prodHostRes.enforced, true);
+      assert.equal(prodHostRes.userId, null);
+      assert.equal(prodHostRes.verifiedByJwt, false);
+
+      // VERCEL_ENV=production MUST fail closed when CLERK_SECRET_KEY is missing even with forged token
+      delete process.env.CLERK_SECRET_KEY;
+      process.env.VERCEL_ENV = 'production';
+      const vercelRes = await verifyClerkRequest(localReq);
+      assert.equal(vercelRes.enforced, true);
+      assert.equal(vercelRes.userId, null);
+      assert.equal(vercelRes.error, 'clerk_not_configured');
+    } finally {
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+      if (prevVercelEnv === undefined) delete process.env.VERCEL_ENV;
+      else process.env.VERCEL_ENV = prevVercelEnv;
+      if (prevSecret === undefined) delete process.env.CLERK_SECRET_KEY;
+      else process.env.CLERK_SECRET_KEY = prevSecret;
+      clearClerkActorCacheForTests();
+    }
+  });
 });

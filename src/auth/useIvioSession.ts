@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useAuth, useUser, useClerk } from '@clerk/react';
 import { HAS_CLERK_KEY } from '../lib/env';
 import { VibeId } from '../lib/vibes';
@@ -152,10 +152,16 @@ function useClerkSession(): IveoSession {
   const clerkLoaded = Boolean(authLoaded && userLoaded);
   const activeUser = clerkLoaded && isSignedIn && user ? user : null;
 
-  useEffect(() => {
-    registerClerkTokenGetter(isSignedIn ? () => getToken() : null);
-    return () => registerClerkTokenGetter(null);
-  }, [isSignedIn, getToken]);
+  const tokenOwnerRef = useRef<symbol | null>(null);
+  if (!tokenOwnerRef.current) tokenOwnerRef.current = Symbol('clerk-session');
+  const getTokenRef = useRef(getToken);
+  getTokenRef.current = getToken;
+
+  useLayoutEffect(() => {
+    const owner = tokenOwnerRef.current!;
+    registerClerkTokenGetter(isSignedIn ? () => getTokenRef.current() : null, owner);
+    return () => registerClerkTokenGetter(null, owner);
+  }, [isSignedIn]);
 
   // Server-side profile data retrieved via /api/me for cross-browser synchronization
   const [serverProfile, setServerProfile] = useState<any | null>(null);

@@ -1,4 +1,5 @@
 import { dbGetAnalytics, dbGetProfileByUserId } from './azureSql.ts';
+import { firebaseGetProfileByUserId } from './firebaseServer.ts';
 import { resolveVerifiedRequestActor } from './clerkAuth.ts';
 import {
   authenticateApiToken,
@@ -61,15 +62,32 @@ async function resolveClerkDashboardActor(
 ): Promise<{ ok: true; actor: ServiceActorContext; username: string } | { ok: false; status: number; error: string; message: string }> {
   const verified = await resolveVerifiedRequestActor(req);
   if (!verified.authenticated || !verified.userId) {
-    return { ok: false, status: 401, error: 'unauthorized', message: 'Sign in required.' };
+    return {
+      ok: false,
+      status: 401,
+      error: verified.error || 'unauthorized',
+      message: verified.error === 'clerk_not_configured'
+        ? 'Authentication is not configured on the server.'
+        : 'Sign in required.',
+    };
   }
   const verifiedEmail = verified.emailVerified ? verified.email : null;
-  const profile = await dbGetProfileByUserId(verified.userId, verifiedEmail).catch(() => null);
+  let profile: any = await dbGetProfileByUserId(verified.userId, verifiedEmail).catch(() => null);
+  if (!profile) {
+    profile = await Promise.race([
+      firebaseGetProfileByUserId(verified.userId, verifiedEmail).catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)),
+    ]);
+  }
+  const ownUsername = String(profile?.username || '').replace(/^@+/, '').toLowerCase().trim();
   const requested = String(req.query?.username || req.body?.username || '').replace(/^@+/, '').toLowerCase().trim();
-  const username = requested || String(profile?.username || '').replace(/^@+/, '').toLowerCase().trim();
-  if (!username) {
+  if (!ownUsername) {
     return { ok: false, status: 404, error: 'profile_not_found', message: 'Claim your Iveo handle first.' };
   }
+  if (requested && requested !== ownUsername) {
+    return { ok: false, status: 403, error: 'forbidden', message: 'You can only manage your own Iveo page.' };
+  }
+  const username = ownUsername;
   return {
     ok: true,
     username,

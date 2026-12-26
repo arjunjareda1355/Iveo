@@ -2746,8 +2746,10 @@ async function resolveVerifiedCreatorScope(
   if (!actor.authenticated || !actor.userId) {
     res.status(401).json({
       ok: false,
-      error: 'unauthorized',
-      message: 'Sign in required.',
+      error: actor.error || 'unauthorized',
+      message: actor.error === 'clerk_not_configured'
+        ? 'Authentication is not configured on the server.'
+        : 'Sign in required.',
     });
     return null;
   }

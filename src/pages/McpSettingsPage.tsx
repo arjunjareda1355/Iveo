@@ -22,6 +22,7 @@ import {
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { useToast } from '../components/ui/Toast';
+import { useIveoSession } from '../auth/useIvioSession';
 import {
   API_SCOPE_OPTIONS,
   MCP_CAPABILITY_LABELS,
@@ -43,6 +44,7 @@ const PERMISSION_OPTIONS: Array<{ value: PermissionLevel; label: string }> = [
 export default function McpSettingsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { showToast } = useToast();
+  const session = useIveoSession();
   const activeTab = (searchParams.get('tab') as TabKey) || 'assistants';
 
   const setTab = (tab: TabKey) => {
@@ -82,6 +84,12 @@ export default function McpSettingsPage() {
   const [deliveriesByHook, setDeliveriesByHook] = useState<Record<string, any[]>>({});
 
   const loadAll = useCallback(async () => {
+    if (!session.isLoaded) return;
+    if (!session.isSignedIn) {
+      setLoading(false);
+      setError(null);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -110,7 +118,7 @@ export default function McpSettingsPage() {
     } finally {
       setLoading(false);
     }
-  }, [activitySource]);
+  }, [activitySource, session.isLoaded, session.isSignedIn, session.userId]);
 
   useEffect(() => {
     loadAll();
@@ -365,11 +373,21 @@ export default function McpSettingsPage() {
           ))}
         </div>
 
-        {loading ? (
+        {!session.isLoaded || loading ? (
           <div className="py-12 flex items-center justify-center text-muted gap-2 text-[14px]">
             <Loader2 size={16} className="animate-spin" />
             <span>Loading settings…</span>
           </div>
+        ) : !session.isSignedIn ? (
+          <Card className="p-6 flex flex-col items-start gap-3">
+            <h2 className="text-[16px] font-semibold">Sign in required</h2>
+            <p className="text-[14px] text-muted">
+              Sign in with your Iveo account to manage connected AI assistants, review queue, API tokens, and webhooks.
+            </p>
+            <Button as={Link} to="/login" size="sm">
+              Sign in
+            </Button>
+          </Card>
         ) : error ? (
           <Card className="p-5 border-red-200 bg-red-50/40">
             <p className="text-[14px] text-red-700">{error}</p>

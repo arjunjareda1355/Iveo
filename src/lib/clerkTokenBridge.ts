@@ -7,9 +7,16 @@
 type TokenGetter = () => Promise<string | null>;
 
 let activeTokenGetter: TokenGetter | null = null;
+let activeOwner: symbol | null = null;
 
-export function registerClerkTokenGetter(getter: TokenGetter | null): void {
-  activeTokenGetter = getter;
+export function registerClerkTokenGetter(getter: TokenGetter | null, owner?: symbol): void {
+  if (getter) {
+    activeTokenGetter = getter;
+    activeOwner = owner || null;
+  } else if (!owner || activeOwner === owner) {
+    activeTokenGetter = null;
+    activeOwner = null;
+  }
 }
 
 export async function getClerkBearerToken(): Promise<string | null> {

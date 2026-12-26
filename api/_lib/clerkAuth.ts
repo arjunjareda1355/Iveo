@@ -1,10 +1,107 @@
 import type { Request as ExpressReq } from 'express';
+import crypto from 'node:crypto';
 import { verifyToken } from '@clerk/backend';
+
+// Matches CLERK_DEV_KEY in src/lib/env.ts (pk_test_Y29zbWljLWFudGVhdGVyLTExNDMuY2xlcmsuYWNjb3VudHMuZGV2JA)
+const DEFAULT_CLERK_DEV_ISSUER = 'https://cosmic-anteater-1143.clerk.accounts.dev';
+
+interface CachedJwks {
+  issuer: string;
+  keys: Array<Record<string, any>>;
+  expiresAt: number;
+}
+
+let cachedDevJwks: CachedJwks | null = null;
+
+function decodeBase64Url(input: string): Buffer {
+  const padded = input.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(input.length / 4) * 4, '=');
+  return Buffer.from(padded, 'base64');
+}
+
+function isNonProdPreviewHost(req: ExpressReq): boolean {
+  if (isProductionAuthEnv()) return false;
+  const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const host = rawHost.split(':')[0];
+  if (!host || host === 'iveo.site' || host.endsWith('.iveo.site')) return false;
+  return (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.run.app')
+  );
+}
+
+function getAllowedDevIssuer(): string {
+  const custom = (process.env.CLERK_DEV_ISSUER || '').trim().replace(/\/+$/, '');
+  if (custom && /^https:\/\/[a-z0-9.-]+\.clerk\.accounts\.dev$/i.test(custom)) {
+    return custom;
+  }
+  return DEFAULT_CLERK_DEV_ISSUER;
+}
+
+async function fetchDevJwks(issuer: string): Promise<Array<Record<string, any>>> {
+  if (cachedDevJwks && cachedDevJwks.issuer === issuer && cachedDevJwks.expiresAt > Date.now()) {
+    return cachedDevJwks.keys;
+  }
+  const res = await fetch(`${issuer}/.well-known/jwks.json`, {
+    signal: AbortSignal.timeout(4000),
+  });
+  if (!res.ok) return [];
+  const data = (await res.json()) as { keys?: Array<Record<string, any>> };
+  const keys = Array.isArray(data?.keys) ? data.keys : [];
+  cachedDevJwks = { issuer, keys, expiresAt: Date.now() + 5 * 60_000 };
+  return keys;
+}
+
+async function verifyClerkDevPreviewJwt(token: string): Promise<{ userId: string; issuer: string } | null> {
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  let header: any;
+  let payload: any;
+  try {
+    header = JSON.parse(decodeBase64Url(parts[0]).toString('utf8'));
+    payload = JSON.parse(decodeBase64Url(parts[1]).toString('utf8'));
+  } catch {
+    return null;
+  }
+  if (!header || header.alg !== 'RS256' || !payload || typeof payload !== 'object') return null;
+
+  const issuer = getAllowedDevIssuer();
+  if (String(payload.iss || '').replace(/\/+$/, '') !== issuer) return null;
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (typeof payload.exp !== 'number' || payload.exp <= nowSec - 10) return null;
+  if (typeof payload.nbf === 'number' && payload.nbf > nowSec + 10) return null;
+
+  const sub = typeof payload.sub === 'string' ? payload.sub.trim() : '';
+  if (!sub) return null;
+
+  try {
+    const keys = await fetchDevJwks(issuer);
+    const jwk = header.kid
+      ? keys.find((k) => k && k.kid === header.kid && k.kty === 'RSA')
+      : keys.find((k) => k && k.kty === 'RSA');
+    if (!jwk) return null;
+
+    const publicKey = crypto.createPublicKey({ key: jwk as any, format: 'jwk' });
+    const signingInput = Buffer.from(`${parts[0]}.${parts[1]}`, 'utf8');
+    const signature = decodeBase64Url(parts[2]);
+    const valid = crypto.verify('RSA-SHA256', signingInput, publicKey, signature);
+    if (!valid) return null;
+    return { userId: sub, issuer };
+  } catch {
+    return null;
+  }
+}
 
 export interface VerifiedClerkActor {
   enforced: boolean;
   userId: string | null;
   verifiedByJwt: boolean;
+  devPreviewInstance?: boolean;
   error?: string;
 }
 
@@ -25,6 +122,9 @@ export function isProductionAuthEnv(): boolean {
 /**
  * Verifies Clerk session JWT from `Authorization: Bearer <token>`.
  * - When `CLERK_SECRET_KEY` is configured: strictly verifies the JWT; ignores all x-user-* headers.
+ *   On non-production preview hosts (*.run.app, localhost) where the frontend uses CLERK_DEV_KEY (pk_test_)
+ *   while the container carries sk_live_, also accepts JWTs cryptographically verified against the
+ *   Clerk dev instance's RS256 JWKS (or CLERK_DEV_SECRET_KEY if set).
  * - When `CLERK_SECRET_KEY` is missing:
  *   - In production: FAILS CLOSED (`enforced: true, userId: null, error: 'clerk_not_configured'`).
  *   - In local dev/test only: allows `x-user-id` / `x-iveo-user-id` with `verifiedByJwt: false`.
@@ -65,7 +165,7 @@ export async function verifyClerkRequest(req: ExpressReq): Promise<VerifiedClerk
   }
 
   try {
-    const payload = await verifyToken(token, { secretKey });
+    const payload = await verifyToken(token, { secretKey, clockSkewInMs: 10_000 });
     const sub = typeof payload?.sub === 'string' ? payload.sub.trim() : '';
     if (!sub) {
       return {
@@ -81,6 +181,38 @@ export async function verifyClerkRequest(req: ExpressReq): Promise<VerifiedClerk
       verifiedByJwt: true,
     };
   } catch {
+    // Non-production preview fallback: src/lib/env.ts uses CLERK_DEV_KEY (pk_test_) on *.run.app / localhost
+    // even when CLERK_SECRET_KEY in the container is sk_live_. Verify strictly via Clerk dev secret or JWKS.
+    if (secretKey.startsWith('sk_live_') && isNonProdPreviewHost(req)) {
+      const devSecretKey = (process.env.CLERK_DEV_SECRET_KEY || '').trim();
+      if (devSecretKey) {
+        try {
+          const payload = await verifyToken(token, { secretKey: devSecretKey, clockSkewInMs: 10_000 });
+          const sub = typeof payload?.sub === 'string' ? payload.sub.trim() : '';
+          if (sub) {
+            return {
+              enforced: true,
+              userId: sub,
+              verifiedByJwt: true,
+              devPreviewInstance: true,
+            };
+          }
+        } catch {
+          // fall through to JWKS check
+        }
+      }
+
+      const devVerified = await verifyClerkDevPreviewJwt(token);
+      if (devVerified?.userId) {
+        return {
+          enforced: true,
+          userId: devVerified.userId,
+          verifiedByJwt: true,
+          devPreviewInstance: true,
+        };
+      }
+    }
+
     return {
       enforced: true,
       userId: null,
@@ -104,6 +236,7 @@ const clerkEmailCache = new Map<string, { email: string | null; emailVerified: b
 
 export function clearClerkActorCacheForTests(): void {
   clerkEmailCache.clear();
+  cachedDevJwks = null;
 }
 
 /**
@@ -142,6 +275,22 @@ export async function resolveVerifiedRequestActor(req: ExpressReq): Promise<Reso
     };
   }
 
+  // Dev preview tokens cannot be queried against the live CLERK_SECRET_KEY API.
+  // Never grant emailVerified/admin privileges on the dev preview fallback path.
+  if (jwtActor.devPreviewInstance) {
+    const devSecretKey = (process.env.CLERK_DEV_SECRET_KEY || '').trim();
+    if (!devSecretKey) {
+      return {
+        enforced: true,
+        authenticated: true,
+        userId: jwtActor.userId,
+        email: null,
+        verifiedByJwt: true,
+        emailVerified: false,
+      };
+    }
+  }
+
   const cached = clerkEmailCache.get(jwtActor.userId);
   if (cached && cached.expiresAt > Date.now()) {
     return {
@@ -157,7 +306,9 @@ export async function resolveVerifiedRequestActor(req: ExpressReq): Promise<Reso
   let resolvedEmail: string | null = null;
   let emailVerified = false;
   try {
-    const secretKey = (process.env.CLERK_SECRET_KEY || '').trim();
+    const secretKey = jwtActor.devPreviewInstance
+      ? (process.env.CLERK_DEV_SECRET_KEY || '').trim()
+      : (process.env.CLERK_SECRET_KEY || '').trim();
     if (secretKey) {
       const { createClerkClient } = await import('@clerk/backend');
       const client = createClerkClient({ secretKey });

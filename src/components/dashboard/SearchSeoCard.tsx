@@ -150,10 +150,10 @@ export const SearchSeoCard: React.FC = () => {
   );
 
   useEffect(() => {
-    if (isRealAuthedAccount) {
+    if (session.isLoaded && isRealAuthedAccount) {
       void loadOverview(false);
     }
-  }, [isRealAuthedAccount, session.username, loadOverview]);
+  }, [session.isLoaded, isRealAuthedAccount, session.username, loadOverview]);
 
   const hasChanges =
     seoTitle.trim() !== (session.customSeoTitle || '') ||
