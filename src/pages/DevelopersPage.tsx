@@ -5,11 +5,28 @@ import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { useToast } from '../components/ui/Toast';
 import { platformApi } from '../lib/platformApi';
+import {
+  getApiBaseUrl,
+  getMainSiteOrigin,
+  getMcpUrl,
+  getOpenApiSpecUrl,
+  getPlatformSubdomain,
+  isIveoProdHost,
+} from '../lib/site';
 
 export default function DevelopersPage() {
   const { showToast } = useToast();
   const [spec, setSpec] = useState<any>(null);
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://iveo.site';
+  const apiBaseUrl = getApiBaseUrl();
+  const mcpUrl = getMcpUrl();
+  const openApiUrl = getOpenApiSpecUrl();
+  const isApiSubdomainProd =
+    typeof window !== 'undefined' &&
+    getPlatformSubdomain(window.location.hostname) === 'api' &&
+    isIveoProdHost();
+  const manageTokensHref = isApiSubdomainProd
+    ? `${getMainSiteOrigin()}/dashboard/settings/mcp?tab=api`
+    : '/dashboard/settings/mcp?tab=api';
 
   useEffect(() => {
     platformApi.getOpenApiSpec().then(setSpec).catch(() => {});
@@ -24,7 +41,7 @@ export default function DevelopersPage() {
     }
   };
 
-  const curlExample = `curl -X GET "${origin}/api/v1/blocks" \\
+  const curlExample = `curl -X GET "${apiBaseUrl}/blocks" \\
   -H "Authorization: Bearer iveo_pat_YOUR_TOKEN"`;
 
   const paths = spec?.paths ? Object.entries(spec.paths) : [];
@@ -43,10 +60,17 @@ export default function DevelopersPage() {
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <Button as={Link} to="/dashboard/settings/mcp?tab=api" variant="primary" size="md">
-              <KeyRound size={15} className="mr-1.5" />
-              Manage tokens
-            </Button>
+            {isApiSubdomainProd ? (
+              <Button as="a" href={manageTokensHref} variant="primary" size="md">
+                <KeyRound size={15} className="mr-1.5" />
+                Manage tokens
+              </Button>
+            ) : (
+              <Button as={Link} to={manageTokensHref} variant="primary" size="md">
+                <KeyRound size={15} className="mr-1.5" />
+                Manage tokens
+              </Button>
+            )}
           </div>
         </div>
 
@@ -62,7 +86,7 @@ export default function DevelopersPage() {
             <Bot size={18} />
             <h2 className="text-[15px] font-semibold">MCP Server</h2>
             <p className="text-[13px] text-muted">
-              Streamable HTTP MCP endpoint at <code className="font-mono text-[12px]">/mcp</code> secured with OAuth 2.1 + PKCE S256.
+              Streamable HTTP MCP endpoint at <code className="font-mono text-[12px]">{mcpUrl}</code> secured with OAuth 2.1 + PKCE S256.
             </p>
           </Card>
           <Card className="p-5 flex flex-col gap-2">
@@ -86,7 +110,7 @@ export default function DevelopersPage() {
             {curlExample}
           </pre>
           <a
-            href="/api/developer/openapi.json"
+            href={openApiUrl}
             target="_blank"
             rel="noreferrer"
             className="text-[13px] font-medium inline-flex items-center gap-1 hover:underline self-start"
@@ -98,7 +122,9 @@ export default function DevelopersPage() {
         <Card className="p-0 overflow-hidden">
           <div className="px-5 py-4 border-b border-divider">
             <h2 className="text-[16px] font-semibold">Endpoints</h2>
-            <p className="text-[13px] text-muted mt-0.5">Base URL: <code className="font-mono">{origin}/api/v1</code></p>
+            <p className="text-[13px] text-muted mt-0.5">
+              Base URL: <code className="font-mono">{apiBaseUrl}</code>
+            </p>
           </div>
           <div className="divide-y divide-divider">
             {paths.map(([routePath, ops]: any) =>

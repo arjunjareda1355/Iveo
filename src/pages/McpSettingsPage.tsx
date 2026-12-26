@@ -23,6 +23,7 @@ import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { useToast } from '../components/ui/Toast';
 import { useIveoSession } from '../auth/useIvioSession';
+import { getApiBaseUrl, getMcpUrl } from '../lib/site';
 import {
   API_SCOPE_OPTIONS,
   MCP_CAPABILITY_LABELS,
@@ -407,12 +408,12 @@ export default function McpSettingsPage() {
                   </p>
                   <div className="flex items-center gap-2">
                     <code className="flex-1 min-w-0 truncate px-3 py-2.5 rounded-[10px] bg-surface-2 border border-border font-mono text-[13px]">
-                      {overview?.mcpUrl || `${window.location.origin}/mcp`}
+                      {overview?.mcpUrl || getMcpUrl()}
                     </code>
                     <Button
                       variant="secondary"
                       size="sm"
-                      onClick={() => copyText(overview?.mcpUrl || `${window.location.origin}/mcp`, 'MCP URL copied')}
+                      onClick={() => copyText(overview?.mcpUrl || getMcpUrl(), 'MCP URL copied')}
                     >
                       <Copy size={14} className="mr-1.5" />
                       Copy
@@ -682,7 +683,7 @@ export default function McpSettingsPage() {
                   <div>
                     <h2 className="text-[16px] font-semibold">API tokens</h2>
                     <p className="text-[13px] text-muted mt-0.5">
-                      Use with <code className="font-mono text-[12px]">{overview?.apiBaseUrl || `${window.location.origin}/api/v1`}</code>. Tokens are hashed and shown only once.
+                      Use with <code className="font-mono text-[12px]">{overview?.apiBaseUrl || getApiBaseUrl()}</code>. Tokens are hashed and shown only once.
                     </p>
                   </div>
                   <form onSubmit={handleCreateToken} className="flex flex-col gap-3 p-4 rounded-[12px] bg-surface-2/60 border border-border">

@@ -5,8 +5,15 @@ import {
   RequireOnboarded,
   RequireNotOnboarded,
 } from './auth/guards';
+import { AuthSplash } from './auth/AuthSplash';
+import { useIvioSession } from './auth/useIvioSession';
 import { AccountDeletionProvider } from './components/account/AccountDeletionProvider';
-import { getSubdomainFromHostname } from './lib/site';
+import { getPlatformSubdomain, getSubdomainFromHostname } from './lib/site';
+import {
+  PRIVATE_ROUTES,
+  PUBLIC_INFO_ROUTES,
+  RESERVED_USERNAMES_SET,
+} from './lib/username-rules';
 import { useLoader } from './components/ui/LoaderProvider';
 import { lazyWithRetry } from './lib/lazyWithRetry';
 
@@ -62,7 +69,7 @@ function RouteLoaderFallback() {
   return null;
 }
 
-// Handles canonical /@username routes strictly; bare /xyz paths fall through to NotFound
+// Handles canonical /@username routes strictly on main domain; bare /xyz paths fall through to NotFound
 function ProfileRouteHandler() {
   const { username } = useParams<{ username: string }>();
   const raw = (username || '').trim();
@@ -79,6 +86,49 @@ function ProfileRouteHandler() {
   }
 
   return <NotFound />;
+}
+
+// On profile.iveo.site, support both /@username and /username creator routes
+function ProfileSubdomainHandleRoute() {
+  const { username } = useParams<{ username: string }>();
+  const raw = (username || '').trim();
+  const lower = raw.toLowerCase();
+
+  if (!raw || ['@vite', '@react-refresh', '@fs', '@id'].includes(lower)) {
+    return <NotFound />;
+  }
+
+  const clean = raw.startsWith('@') ? raw.slice(1) : raw;
+  const cleanLower = clean.toLowerCase();
+  if (
+    !cleanLower ||
+    PRIVATE_ROUTES.has(cleanLower) ||
+    PUBLIC_INFO_ROUTES.has(cleanLower) ||
+    RESERVED_USERNAMES_SET.has(cleanLower)
+  ) {
+    return <NotFound />;
+  }
+
+  return <PublicProfilePlaceholder usernameOverride={clean} />;
+}
+
+function ProfileSubdomainRoot() {
+  const session = useIvioSession();
+  if (!session.isLoaded) {
+    return <AuthSplash />;
+  }
+  if (session.isSignedIn) {
+    if (!session.onboardingComplete) {
+      return <Navigate to="/onboarding" replace />;
+    }
+    return <DashboardPage />;
+  }
+  return <DiscoverPage />;
+}
+
+function AuthRootRedirect() {
+  const location = useLocation();
+  return <Navigate to={`/login${location.search}`} replace />;
 }
 
 // Redirects legacy vendor or nested /account/* paths to the canonical /account#<section>
@@ -107,12 +157,134 @@ function AccountSubRouteRedirect() {
   return <Navigate to={`/account${location.search}${hash}`} replace />;
 }
 
+function DashboardRoutes() {
+  return (
+    <>
+      <Route path="/dashboard" element={<RequireOnboarded><DashboardPage /></RequireOnboarded>} />
+      <Route path="/dashboard/profiles" element={<RequireOnboarded><DashboardPage /></RequireOnboarded>} />
+      <Route path="/dashboard/appearance" element={<RequireOnboarded><DashboardPage /></RequireOnboarded>} />
+      <Route path="/dashboard/appearance/vibe" element={<RequireOnboarded><DashboardPage /></RequireOnboarded>} />
+      <Route path="/dashboard/appearance/background" element={<RequireOnboarded><DashboardPage /></RequireOnboarded>} />
+      <Route path="/dashboard/appearance/typography" element={<RequireOnboarded><DashboardPage /></RequireOnboarded>} />
+      <Route path="/dashboard/appearance/buttons" element={<RequireOnboarded><DashboardPage /></RequireOnboarded>} />
+      <Route path="/dashboard/appearance/layout" element={<RequireOnboarded><DashboardPage /></RequireOnboarded>} />
+      <Route path="/dashboard/contacts" element={<RequireOnboarded><DashboardPage /></RequireOnboarded>} />
+      <Route path="/dashboard/analytics" element={<RequireOnboarded><DashboardPage /></RequireOnboarded>} />
+      <Route path="/dashboard/settings" element={<RequireOnboarded><DashboardPage /></RequireOnboarded>} />
+      <Route path="/dashboard/settings/mcp" element={<RequireOnboarded><McpSettingsPage /></RequireOnboarded>} />
+    </>
+  );
+}
+
 export default function App() {
+  const platformSubdomain =
+    typeof window !== 'undefined' ? getPlatformSubdomain(window.location.hostname) : null;
+
+  // Dedicated platform subdomain trees (mcp.iveo.site, api.iveo.site, auth.iveo.site, profile.iveo.site)
+  if (platformSubdomain === 'mcp') {
+    return (
+      <AccountDeletionProvider>
+        <ScrollToTop />
+        <Suspense fallback={<RouteLoaderFallback />}>
+          <Routes>
+            <Route path="/" element={<AiAssistantsPage />} />
+            <Route path="/oauth/consent" element={<OAuthConsentPage />} />
+            <Route path="/dashboard/settings/mcp" element={<RequireOnboarded><McpSettingsPage /></RequireOnboarded>} />
+            <Route path="/sso-callback" element={<SSOCallbackPage />} />
+            <Route path="/login/sso-callback" element={<SSOCallbackPage />} />
+            <Route path="/signup/sso-callback" element={<SSOCallbackPage />} />
+            <Route path="/login/*" element={<LoginPage />} />
+            <Route path="/signup/*" element={<SignupPage />} />
+            <Route path="/onboarding" element={<RequireNotOnboarded><OnboardingPage /></RequireNotOnboarded>} />
+            <Route path="/account" element={<AccountPage />} />
+            <Route path="/account/*" element={<AccountSubRouteRedirect />} />
+            <Route path="/legal" element={<Legal />} />
+            <Route path="/privacy" element={<Legal />} />
+            <Route path="/terms" element={<Legal />} />
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </Suspense>
+      </AccountDeletionProvider>
+    );
+  }
+
+  if (platformSubdomain === 'api') {
+    return (
+      <AccountDeletionProvider>
+        <ScrollToTop />
+        <Suspense fallback={<RouteLoaderFallback />}>
+          <Routes>
+            <Route path="/" element={<DevelopersPage />} />
+            <Route path="/docs" element={<DevelopersPage />} />
+            <Route path="*" element={<DevelopersPage />} />
+          </Routes>
+        </Suspense>
+      </AccountDeletionProvider>
+    );
+  }
+
+  if (platformSubdomain === 'auth') {
+    return (
+      <AccountDeletionProvider>
+        <ScrollToTop />
+        <Suspense fallback={<RouteLoaderFallback />}>
+          <Routes>
+            <Route path="/" element={<AuthRootRedirect />} />
+            <Route path="/sso-callback" element={<SSOCallbackPage />} />
+            <Route path="/login/sso-callback" element={<SSOCallbackPage />} />
+            <Route path="/signup/sso-callback" element={<SSOCallbackPage />} />
+            <Route path="/login/*" element={<LoginPage />} />
+            <Route path="/signup/*" element={<SignupPage />} />
+            <Route path="/onboarding" element={<RequireNotOnboarded><OnboardingPage /></RequireNotOnboarded>} />
+            <Route path="/oauth/consent" element={<OAuthConsentPage />} />
+            <Route path="/account" element={<AccountPage />} />
+            <Route path="/account/*" element={<AccountSubRouteRedirect />} />
+            <Route path="/legal" element={<Legal />} />
+            <Route path="/privacy" element={<Legal />} />
+            <Route path="/terms" element={<Legal />} />
+            <Route path="*" element={<Navigate to="/login" replace />} />
+          </Routes>
+        </Suspense>
+      </AccountDeletionProvider>
+    );
+  }
+
+  if (platformSubdomain === 'profile') {
+    return (
+      <AccountDeletionProvider>
+        <ScrollToTop />
+        <Suspense fallback={<RouteLoaderFallback />}>
+          <Routes>
+            <Route path="/" element={<ProfileSubdomainRoot />} />
+            <Route path="/sso-callback" element={<SSOCallbackPage />} />
+            <Route path="/login/sso-callback" element={<SSOCallbackPage />} />
+            <Route path="/signup/sso-callback" element={<SSOCallbackPage />} />
+            <Route path="/login/*" element={<LoginPage />} />
+            <Route path="/signup/*" element={<SignupPage />} />
+            <Route path="/onboarding" element={<RequireNotOnboarded><OnboardingPage /></RequireNotOnboarded>} />
+            {DashboardRoutes()}
+            <Route path="/account" element={<AccountPage />} />
+            <Route path="/account/*" element={<AccountSubRouteRedirect />} />
+            <Route path="/discover" element={<DiscoverPage />} />
+            <Route path="/embed/:username" element={<EmbedProfilePage />} />
+            <Route path="/embed" element={<EmbedProfilePage />} />
+            <Route path="/report" element={<ReportPage />} />
+            <Route path="/legal" element={<Legal />} />
+            <Route path="/privacy" element={<Legal />} />
+            <Route path="/terms" element={<Legal />} />
+            <Route path="/:username" element={<ProfileSubdomainHandleRoute />} />
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </Suspense>
+      </AccountDeletionProvider>
+    );
+  }
+
   const currentSubdomain = typeof window !== 'undefined'
     ? getSubdomainFromHostname(window.location.hostname)
     : null;
 
-  // Hostname-based multi-tenant routing for subdomains (e.g. arjun.iveo.site)
+  // Hostname-based multi-tenant routing for user subdomains (e.g. arjun.iveo.site)
   if (currentSubdomain) {
     return (
       <AccountDeletionProvider>
@@ -156,102 +328,7 @@ export default function App() {
           />
 
           {/* 4. Dashboard (Signed in + onboarding completed) */}
-          <Route
-            path="/dashboard"
-            element={
-              <RequireOnboarded>
-                <DashboardPage />
-              </RequireOnboarded>
-            }
-          />
-          <Route
-            path="/dashboard/profiles"
-            element={
-              <RequireOnboarded>
-                <DashboardPage />
-              </RequireOnboarded>
-            }
-          />
-          <Route
-            path="/dashboard/appearance"
-            element={
-              <RequireOnboarded>
-                <DashboardPage />
-              </RequireOnboarded>
-            }
-          />
-          <Route
-            path="/dashboard/appearance/vibe"
-            element={
-              <RequireOnboarded>
-                <DashboardPage />
-              </RequireOnboarded>
-            }
-          />
-          <Route
-            path="/dashboard/appearance/background"
-            element={
-              <RequireOnboarded>
-                <DashboardPage />
-              </RequireOnboarded>
-            }
-          />
-          <Route
-            path="/dashboard/appearance/typography"
-            element={
-              <RequireOnboarded>
-                <DashboardPage />
-              </RequireOnboarded>
-            }
-          />
-          <Route
-            path="/dashboard/appearance/buttons"
-            element={
-              <RequireOnboarded>
-                <DashboardPage />
-              </RequireOnboarded>
-            }
-          />
-          <Route
-            path="/dashboard/appearance/layout"
-            element={
-              <RequireOnboarded>
-                <DashboardPage />
-              </RequireOnboarded>
-            }
-          />
-          <Route
-            path="/dashboard/contacts"
-            element={
-              <RequireOnboarded>
-                <DashboardPage />
-              </RequireOnboarded>
-            }
-          />
-          <Route
-            path="/dashboard/analytics"
-            element={
-              <RequireOnboarded>
-                <DashboardPage />
-              </RequireOnboarded>
-            }
-          />
-          <Route
-            path="/dashboard/settings"
-            element={
-              <RequireOnboarded>
-                <DashboardPage />
-              </RequireOnboarded>
-            }
-          />
-          <Route
-            path="/dashboard/settings/mcp"
-            element={
-              <RequireOnboarded>
-                <McpSettingsPage />
-              </RequireOnboarded>
-            }
-          />
+          {DashboardRoutes()}
           <Route path="/oauth/consent" element={<OAuthConsentPage />} />
           <Route path="/developers" element={<DevelopersPage />} />
           <Route path="/ai" element={<AiAssistantsPage />} />

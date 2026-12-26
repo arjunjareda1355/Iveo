@@ -1,6 +1,24 @@
+const TRUSTED_IVEO_HOSTS = new Set([
+  'iveo.site',
+  'www.iveo.site',
+  'mcp.iveo.site',
+  'api.iveo.site',
+  'profile.iveo.site',
+  'auth.iveo.site',
+]);
+
+function isTrustedSubdomainHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  if (TRUSTED_IVEO_HOSTS.has(h)) return true;
+  if (h === 'localhost' || h === '127.0.0.1' || h.endsWith('.localhost') || h.endsWith('.run.app')) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Validates and normalizes redirect paths to prevent open-redirect vulnerabilities.
- * Safely accepts relative paths or absolute URLs that match the application's origin.
+ * Safely accepts relative paths or absolute URLs matching the current origin or trusted *.iveo.site subdomains.
  */
 export function safeRedirectPath(input: string | null | undefined): string | null {
   if (!input || typeof input !== 'string') {
@@ -14,19 +32,39 @@ export function safeRedirectPath(input: string | null | undefined): string | nul
     return null;
   }
 
-  // Handle absolute URLs: allow if matching current application origin
+  let externalAbsoluteTarget: string | null = null;
+
+  // Handle absolute URLs: allow if matching current origin or trusted iveo.site platform subdomain
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
     try {
       const url = new URL(trimmed);
-      const isAllowedOrigin =
-        typeof window !== 'undefined'
-          ? url.origin === window.location.origin
-          : url.hostname === 'localhost' ||
-            url.hostname === 'iveo.site' ||
-            url.hostname.endsWith('.run.app');
+      const targetHost = url.hostname.toLowerCase();
 
-      if (!isAllowedOrigin) {
-        return null;
+      if (typeof window !== 'undefined') {
+        const currentHost = window.location.hostname.toLowerCase();
+        const isCurrentProd = currentHost === 'iveo.site' || currentHost.endsWith('.iveo.site');
+        const isSameOrigin = url.origin === window.location.origin;
+        const isTrustedCrossSubdomain = isCurrentProd
+          ? url.protocol === 'https:' && TRUSTED_IVEO_HOSTS.has(targetHost)
+          : (url.protocol === 'http:' || url.protocol === 'https:') && isTrustedSubdomainHost(targetHost);
+
+        if (!isSameOrigin && !isTrustedCrossSubdomain) {
+          return null;
+        }
+        if (!isSameOrigin) {
+          externalAbsoluteTarget = url.toString();
+        }
+      } else {
+        const allowedProtocol =
+          targetHost === 'localhost' || targetHost === '127.0.0.1' || targetHost.endsWith('.localhost')
+            ? url.protocol === 'http:' || url.protocol === 'https:'
+            : url.protocol === 'https:';
+        if (!allowedProtocol || !isTrustedSubdomainHost(targetHost)) {
+          return null;
+        }
+        if (targetHost !== 'iveo.site') {
+          externalAbsoluteTarget = url.toString();
+        }
       }
 
       trimmed = url.pathname + url.search + url.hash;
@@ -65,5 +103,5 @@ export function safeRedirectPath(input: string | null | undefined): string | nul
     return null;
   }
 
-  return trimmed;
+  return externalAbsoluteTarget || trimmed;
 }

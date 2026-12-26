@@ -6,11 +6,26 @@ import { LoadError } from './LoadError';
 import { SetupMissingKey } from './SetupMissingKey';
 import { safeRedirectPath } from './redirect';
 import { HAS_CLERK_KEY } from '../lib/env';
+import { getDefaultDashboardDestination } from '../lib/site';
 import { useAccountDeletion } from '../components/account/AccountDeletionProvider';
 
 interface GuardProps {
   children: React.ReactNode;
 }
+
+const ExternalRedirect: React.FC<{ to: string }> = ({ to }) => {
+  useEffect(() => {
+    window.location.replace(to);
+  }, [to]);
+  return <AuthSplash />;
+};
+
+const AppRedirect: React.FC<{ to: string }> = ({ to }) => {
+  if (to.startsWith('http://') || to.startsWith('https://')) {
+    return <ExternalRedirect to={to} />;
+  }
+  return <Navigate to={to} replace />;
+};
 
 export const AuthLoaderGuard: React.FC<GuardProps> = ({ children }) => {
   const { isLoaded } = useIvioSession();
@@ -50,20 +65,13 @@ export const GuestOnly: React.FC<GuardProps> = ({ children }) => {
     return <>{children}</>;
   }
 
+  const destination = !onboardingComplete
+    ? '/onboarding'
+    : safeRedirectPath(searchParams.get('redirect_url')) || getDefaultDashboardDestination();
+
   return (
     <AuthLoaderGuard>
-      {isSignedIn ? (
-        <Navigate
-          to={
-            !onboardingComplete
-              ? '/onboarding'
-              : safeRedirectPath(searchParams.get('redirect_url')) || '/dashboard'
-          }
-          replace
-        />
-      ) : (
-        children
-      )}
+      {isSignedIn ? <AppRedirect to={destination} /> : children}
     </AuthLoaderGuard>
   );
 };
@@ -120,7 +128,7 @@ export const RequireNotOnboarded: React.FC<GuardProps> = ({ children }) => {
 
   return (
     <RequireAuth>
-      {onboardingComplete ? <Navigate to="/dashboard" replace /> : children}
+      {onboardingComplete ? <AppRedirect to={getDefaultDashboardDestination()} /> : children}
     </RequireAuth>
   );
 };

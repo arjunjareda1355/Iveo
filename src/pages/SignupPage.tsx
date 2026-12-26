@@ -5,6 +5,7 @@ import { Check, Link as LinkIcon } from 'lucide-react';
 import { AuthLayout, AuthSkeletonCard } from '../auth/AuthLayout';
 import { GuestOnly } from '../auth/guards';
 import { normalizeUsername, validateUsername } from '../lib/username-rules';
+import { getDefaultDashboardDestination } from '../lib/site';
 import { usePageMeta } from '../hooks/usePageMeta';
 import { copy } from '../content/copy';
 
@@ -76,7 +77,7 @@ export const SignupPage: React.FC = () => {
           path="/signup"
           signInUrl="/login"
           fallbackRedirectUrl="/onboarding"
-          signInFallbackRedirectUrl="/dashboard"
+          signInFallbackRedirectUrl={getDefaultDashboardDestination()}
           initialValues={claim ? { username: claim } : undefined}
           fallback={<AuthSkeletonCard />}
         />

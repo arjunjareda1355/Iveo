@@ -4,6 +4,7 @@ import { Bot, Loader2, LogIn, ShieldCheck } from 'lucide-react';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { useIvioSession } from '../auth/useIvioSession';
+import { getAuthOrigin, isIveoProdHost } from '../lib/site';
 import {
   MCP_CAPABILITY_LABELS,
   platformApi,
@@ -39,7 +40,11 @@ export default function OAuthConsentPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loginUrl = `/login?redirect_url=${encodeURIComponent(`/oauth/consent?${params.toString()}`)}`;
+  const relativeConsentUrl = `/oauth/consent?${params.toString()}`;
+  const isProd = isIveoProdHost();
+  const fullConsentUrl = typeof window !== 'undefined' ? `${window.location.origin}${relativeConsentUrl}` : relativeConsentUrl;
+  const externalAuthLoginUrl = `${getAuthOrigin()}/login?redirect_url=${encodeURIComponent(fullConsentUrl)}`;
+  const loginUrl = `/login?redirect_url=${encodeURIComponent(relativeConsentUrl)}`;
   const activeHandle = session.username
     ? `@${String(session.username).replace(/^@+/, '')}`
     : null;
@@ -95,6 +100,17 @@ export default function OAuthConsentPage() {
 
   const checking = loading || !session.isLoaded;
 
+  const renderSignInCta = (className: string, children: React.ReactNode) =>
+    isProd ? (
+      <a href={externalAuthLoginUrl} className={className}>
+        {children}
+      </a>
+    ) : (
+      <Link to={loginUrl} className={className}>
+        {children}
+      </Link>
+    );
+
   return (
     <div className="min-h-screen bg-bg text-ink px-4 py-10 flex items-center justify-center">
       <Card className="w-full max-w-[560px] p-6 flex flex-col gap-5">
@@ -123,9 +139,7 @@ export default function OAuthConsentPage() {
           <div className="p-4 rounded-[10px] bg-red-50 border border-red-200 text-[13px] text-red-700 flex flex-col gap-2">
             <span>{error}</span>
             {!session.isSignedIn ? (
-              <Link to={loginUrl} className="underline font-medium">
-                Sign in to Iveo
-              </Link>
+              renderSignInCta('underline font-medium', 'Sign in to Iveo')
             ) : null}
           </div>
         ) : !session.isSignedIn ? (
@@ -135,12 +149,30 @@ export default function OAuthConsentPage() {
               Sign in with your Iveo account to review permissions and connect <strong>{clientName}</strong>.
             </p>
             <div className="flex items-center gap-2 pt-1">
+              {renderSignInCta(
+                'inline-flex items-center justify-center h-9 px-4 rounded-[10px] bg-ink text-bg text-[13px] font-medium gap-1.5 hover:opacity-90 transition-opacity',
+                <>
+                  <LogIn size={14} />
+                  <span>Sign in to Iveo</span>
+                </>
+              )}
+              <Button variant="secondary" size="md" onClick={handleDeny}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        ) : !session.onboardingComplete || !session.username ? (
+          <div className="p-5 rounded-[12px] border border-border bg-surface-2 flex flex-col items-start gap-3">
+            <div className="text-[14px] font-medium">Claim your Iveo handle first</div>
+            <p className="text-[13px] text-muted">
+              Finish claiming your Iveo username before connecting <strong>{clientName}</strong>.
+            </p>
+            <div className="flex items-center gap-2 pt-1">
               <Link
-                to={loginUrl}
-                className="inline-flex items-center justify-center h-9 px-4 rounded-[10px] bg-ink text-bg text-[13px] font-medium gap-1.5 hover:opacity-90 transition-opacity"
+                to="/onboarding"
+                className="inline-flex items-center justify-center h-9 px-4 rounded-[10px] bg-ink text-bg text-[13px] font-medium hover:opacity-90 transition-opacity"
               >
-                <LogIn size={14} />
-                <span>Sign in to Iveo</span>
+                Claim your handle
               </Link>
               <Button variant="secondary" size="md" onClick={handleDeny}>
                 Cancel

@@ -46,6 +46,10 @@ const {
 } = await import('./platform-handlers.ts');
 const { clearClerkActorCacheForTests } = await import('./clerkAuth.ts');
 const { safeRedirectPath } = await import('../../src/auth/redirect.ts');
+const { validateUsernameServer } = await import('./usernames.ts');
+const { validateUsername } = await import('../../src/lib/username-rules.ts');
+const { getPlatformSubdomain, getSubdomainFromHostname } = await import('../../src/lib/site.ts');
+const { getPlatformSubdomainFromHost, resolveRequestSubdomainEndpoints } = await import('./site.ts');
 
 function createMockRes() {
   const headers: Record<string, string> = {};
@@ -697,6 +701,106 @@ describe('Phases 3–7: OAuth 2.1, MCP Server, Review Queue, API v1, Webhooks & 
     } finally {
       if (prevKey === undefined) delete process.env.IVEO_OAUTH_SIGNING_KEY;
       else process.env.IVEO_OAUTH_SIGNING_KEY = prevKey;
+    }
+  });
+
+  it('configures mcp/api/profile/auth subdomains, reserves profile handles, sets API v1 CORS, and handles unsigned public iveo_cli_ only without secrets', async () => {
+    // 1. Reserved handle protection
+    assert.equal(validateUsername('profile').ok, false);
+    assert.equal(validateUsername('profiles').ok, false);
+    assert.equal(validateUsernameServer('profile').ok, false);
+    assert.equal(validateUsernameServer('profiles').ok, false);
+    assert.equal(getSubdomainFromHostname('profile.iveo.site'), null);
+    assert.equal(getSubdomainFromHostname('mcp.iveo.site'), null);
+    assert.equal(getSubdomainFromHostname('api.iveo.site'), null);
+    assert.equal(getSubdomainFromHostname('auth.iveo.site'), null);
+
+    // 2. Platform subdomain detection (prod & localhost)
+    assert.equal(getPlatformSubdomain('mcp.iveo.site'), 'mcp');
+    assert.equal(getPlatformSubdomain('api.iveo.site'), 'api');
+    assert.equal(getPlatformSubdomain('profile.iveo.site'), 'profile');
+    assert.equal(getPlatformSubdomain('auth.iveo.site'), 'auth');
+    assert.equal(getPlatformSubdomain('mcp.localhost:3000'), 'mcp');
+    assert.equal(getPlatformSubdomain('arjun.iveo.site'), null);
+    assert.equal(getPlatformSubdomainFromHost('api.iveo.site'), 'api');
+
+    // 3. Overview & OpenAPI return subdomain canonical URLs on iveo.site
+    const endpoints = resolveRequestSubdomainEndpoints(makeReq({ headers: { host: 'iveo.site' } }));
+    assert.equal(endpoints.mcpUrl, 'https://mcp.iveo.site/mcp');
+    assert.equal(endpoints.apiBaseUrl, 'https://api.iveo.site/v1');
+    assert.equal(endpoints.openApiUrl, 'https://api.iveo.site/openapi.json');
+
+    const ovRes = createMockRes();
+    await handleMcpOverview(makeReq({ headers: { ...userHeaders, host: 'iveo.site' } }), ovRes);
+    assert.equal(ovRes.state.statusCode, 200);
+    assert.equal(ovRes.state.body.data.mcpUrl, 'https://mcp.iveo.site/mcp');
+    assert.equal(ovRes.state.body.data.apiBaseUrl, 'https://api.iveo.site/v1');
+
+    const apiSpec = buildOpenApiSpec('https://api.iveo.site');
+    assert.equal(apiSpec.servers[0].url, 'https://api.iveo.site/v1');
+
+    // 4. API v1 OPTIONS preflight & CORS headers
+    const preRes = createMockRes();
+    await handlePublicApiV1(makeReq({ method: 'OPTIONS', headers: { host: 'api.iveo.site' }, params: { subpath: 'blocks' } }), preRes);
+    assert.equal(preRes.state.statusCode, 204);
+    assert.equal(preRes.headers['access-control-allow-origin'], '*');
+
+    // 5. Cross-subdomain redirects allowed for *.iveo.site, rejected for untrusted hosts
+    assert.equal(
+      safeRedirectPath('https://mcp.iveo.site/oauth/consent?client_id=abc'),
+      'https://mcp.iveo.site/oauth/consent?client_id=abc'
+    );
+    assert.equal(safeRedirectPath('https://profile.iveo.site/'), 'https://profile.iveo.site/');
+    assert.equal(safeRedirectPath('https://evil.example/oauth/consent'), null);
+    assert.equal(safeRedirectPath('https://auth.iveo.site/login'), null);
+
+    // 6. Cross-lambda iveo_cli_ resolution works even when all secret env vars are unset in cold lambda
+    const savedSecrets: Record<string, string | undefined> = {};
+    const secretKeys = [
+      'IVEO_OAUTH_SIGNING_KEY',
+      'TOKEN_ENCRYPTION_KEY',
+      'INTEGRATIONS_ENCRYPTION_KEY',
+      'CLERK_SECRET_KEY',
+      'CLERK_WEBHOOK_SIGNING_SECRET',
+      'IVEO_WEBHOOK_SECRET_KEY',
+      'RAZORPAY_KEY_SECRET',
+      'RAZORPAY_WEBHOOK_SECRET',
+      'AZURE_CLIENT_SECRET',
+      'AZURE_SQL_PASSWORD',
+      'SUPABASE_SECRET_KEY',
+      'GOOGLE_CLIENT_SECRET',
+    ];
+    for (const k of secretKeys) {
+      savedSecrets[k] = process.env[k];
+      delete process.env[k];
+    }
+    try {
+      const samplePayload = Buffer.from(
+        JSON.stringify({
+          typ: 'cli',
+          n: 'Claude',
+          r: ['https://claude.ai/api/mcp/auth_callback'],
+          t: 1798314194,
+        }),
+        'utf8'
+      ).toString('base64url');
+      const differentLambdaClientId = `iveo_cli_${samplePayload}.sigfromlambda1`;
+      const cliOk = createMockRes();
+      await handleOAuthClientInfo(
+        makeReq({
+          query: {
+            client_id: differentLambdaClientId,
+            redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+          },
+        }),
+        cliOk
+      );
+      assert.equal(cliOk.state.statusCode, 200);
+      assert.equal(cliOk.state.body.data.clientName, 'Claude');
+    } finally {
+      for (const k of secretKeys) {
+        if (savedSecrets[k] !== undefined) process.env[k] = savedSecrets[k];
+      }
     }
   });
 });

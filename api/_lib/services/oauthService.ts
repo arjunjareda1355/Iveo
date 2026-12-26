@@ -33,15 +33,30 @@ const VALID_PERMISSION_LEVELS = new Set<PermissionLevel>(['off', 'read', 'ask', 
 
 let ephemeralSigningKey: Buffer | null = null;
 
-function getOAuthSigningKey(): Buffer {
-  const raw =
+function getConfiguredOAuthSecretRaw(): string {
+  return (
     process.env.IVEO_OAUTH_SIGNING_KEY?.trim() ||
     process.env.TOKEN_ENCRYPTION_KEY?.trim() ||
     process.env.INTEGRATIONS_ENCRYPTION_KEY?.trim() ||
     process.env.CLERK_SECRET_KEY?.trim() ||
+    process.env.CLERK_WEBHOOK_SIGNING_SECRET?.trim() ||
     process.env.IVEO_WEBHOOK_SECRET_KEY?.trim() ||
     process.env.RAZORPAY_KEY_SECRET?.trim() ||
-    '';
+    process.env.RAZORPAY_WEBHOOK_SECRET?.trim() ||
+    process.env.AZURE_CLIENT_SECRET?.trim() ||
+    process.env.AZURE_SQL_PASSWORD?.trim() ||
+    process.env.SUPABASE_SECRET_KEY?.trim() ||
+    process.env.GOOGLE_CLIENT_SECRET?.trim() ||
+    ''
+  );
+}
+
+export function hasConfiguredOAuthSecret(): boolean {
+  return Boolean(getConfiguredOAuthSecretRaw());
+}
+
+function getOAuthSigningKey(): Buffer {
+  const raw = getConfiguredOAuthSecretRaw();
   if (raw) {
     return crypto.createHash('sha256').update(`iveo-oauth-v1:${raw}`, 'utf8').digest();
   }
@@ -306,7 +321,31 @@ export async function resolveOAuthClientInfo(clientId: string, redirectUri?: str
 
   // Stateless verification for dynamically registered iveo_cli_ clients across serverless lambdas
   if (cleanClientId.startsWith('iveo_cli_') && cleanClientId.includes('.')) {
-    const signed = verifyOAuthPayload<SignedCliPayload>(cleanClientId, 'iveo_cli_', 'cli', 16);
+    let signed = verifyOAuthPayload<SignedCliPayload>(cleanClientId, 'iveo_cli_', 'cli', 16);
+    if (!signed && !hasConfiguredOAuthSecret()) {
+      // Only when no persistent server signing secret exists in env across cold lambdas,
+      // safely accept public client registration metadata (client_name + validated redirect_uris).
+      try {
+        const rest = cleanClientId.slice('iveo_cli_'.length);
+        const dotIdx = rest.indexOf('.');
+        const body = dotIdx > 0 ? rest.slice(0, dotIdx) : '';
+        if (body && dotIdx > 0 && rest.indexOf('.', dotIdx + 1) === -1) {
+          const decoded = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as SignedCliPayload;
+          if (
+            decoded &&
+            typeof decoded === 'object' &&
+            decoded.typ === 'cli' &&
+            Array.isArray(decoded.r) &&
+            decoded.r.length > 0 &&
+            decoded.r.every((uri) => typeof uri === 'string' && isValidRedirectUri(uri))
+          ) {
+            signed = decoded;
+          }
+        }
+      } catch {
+        signed = null;
+      }
+    }
     if (!signed || !Array.isArray(signed.r) || signed.r.length === 0) {
       return { ok: false as const, status: 400, error: 'invalid_client', message: 'Invalid or tampered client_id.' };
     }

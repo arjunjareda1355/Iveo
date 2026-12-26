@@ -111,7 +111,7 @@ function adaptWebHandler(
     try {
       const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim().toLowerCase();
       const host = req.get('host') || `localhost:${port}`;
-      const isLocalHost = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
+      const isLocalHost = /^((?:[a-z0-9-]+\.)*localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
       const protocol = isLocalHost ? rawProto : 'https';
       const url = `${protocol}://${host}${req.originalUrl}`;
 
@@ -213,7 +213,7 @@ async function startServer() {
       const ogModule = await import('./api/og.ts');
       const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim().toLowerCase();
       const host = req.get('host') || `localhost:${port}`;
-      const isLocalHost = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
+      const isLocalHost = /^((?:[a-z0-9-]+\.)*localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
       const protocol = isLocalHost ? rawProto : 'https';
       const webReq = new Request(`${protocol}://${host}${req.originalUrl}`, { method: 'GET' });
       const webRes = await ogModule.GET(webReq);
@@ -481,7 +481,11 @@ async function startServer() {
   app.post('/api/mcp/snapshots/:id/restore', platformHandlers.handleMcpSnapshotRestore);
   app.delete('/api/mcp/snapshots/:id', platformHandlers.handleMcpSnapshotDelete);
 
-  app.get('/api/developer/openapi.json', platformHandlers.handleOpenApiSpec);
+  app.options(
+    ['/v1', '/v1/*', '/api/v1/*', '/openapi.json', '/api/developer/openapi.json'],
+    platformHandlers.handleApiCorsPreflight
+  );
+  app.get(['/openapi.json', '/api/developer/openapi.json'], platformHandlers.handleOpenApiSpec);
   app.get('/api/developer/tokens', platformHandlers.handleDeveloperTokensList);
   app.post('/api/developer/tokens', platformHandlers.handleDeveloperTokenCreate);
   app.delete('/api/developer/tokens/:id', platformHandlers.handleDeveloperTokenRevoke);
@@ -494,7 +498,33 @@ async function startServer() {
   app.get('/api/developer/notifications', platformHandlers.handleDeveloperNotificationsGet);
   app.patch('/api/developer/notifications', platformHandlers.handleDeveloperNotificationsUpdate);
 
+  app.all('/v1', (req, _res, next) => {
+    req.params = { ...(req.params || {}), subpath: '' };
+    next();
+  }, platformHandlers.handlePublicApiV1);
+  app.all('/v1/*', (req, _res, next) => {
+    const wildcard = (req.params as Record<string, string | undefined>)?.[0] || '';
+    req.params = { ...(req.params || {}), subpath: wildcard };
+    next();
+  }, platformHandlers.handlePublicApiV1);
   app.all('/api/v1/*', platformHandlers.handlePublicApiV1);
+
+  // Allow MCP protocol requests directly at root "/" when hitting mcp.iveo.site or mcp.localhost
+  app.use((req, res, next) => {
+    const rawHost = String(req.headers['x-forwarded-host'] || req.get('host') || '');
+    const host = rawHost.toLowerCase().split(',')[0].split(':')[0];
+    if ((host === 'mcp.iveo.site' || host === 'mcp.localhost') && req.path === '/') {
+      const accept = String(req.headers.accept || '').toLowerCase();
+      if (
+        req.method !== 'GET' ||
+        (accept.includes('text/event-stream') && !accept.includes('text/html')) ||
+        (accept.includes('application/json') && !accept.includes('text/html'))
+      ) {
+        return platformHandlers.handleMcpEndpoint(req, res);
+      }
+    }
+    next();
+  });
 
   // 4.1 Safe CORS image proxy for HD Canvas business card export (external avatars)
   app.get('/api/proxy-image', async (req, res) => {
@@ -639,7 +669,7 @@ async function startServer() {
   const resolveRequestOrigin = (req: ExpressReq) => {
     const host = String(req.get('x-forwarded-host') || req.get('host') || 'iveo.site').split(',')[0].trim();
     const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim().toLowerCase();
-    const isLocalHost = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
+    const isLocalHost = /^((?:[a-z0-9-]+\.)*localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
     if (isLocalHost) {
       return `${rawProto === 'https' ? 'https' : 'http'}://${host}`;
     }
@@ -756,6 +786,7 @@ async function startServer() {
 
   const { resolveSeoHeadForSegment } = await import('./api/page.ts');
   const { injectHead, injectRootSsr } = await import('./api/_lib/html.ts');
+  const { getPlatformSubdomainFromHost } = await import('./api/_lib/site.ts');
 
   const applySsrSeoTags = async (
     req: ExpressReq,
@@ -777,7 +808,13 @@ async function startServer() {
     const origin = resolveRequestOrigin(req);
     const pageNum = Math.max(1, parseInt(String(req.query?.page || '1'), 10) || 1);
     const searchQuery = typeof req.query?.q === 'string' ? req.query.q : '';
-    const resolved = await resolveSeoHeadForSegment(origin, cleanPath, { pageNum, searchQuery });
+    const rawHost = String(req.headers['x-forwarded-host'] || req.get('host') || '');
+    const platformSubdomain = getPlatformSubdomainFromHost(rawHost);
+    const resolved = await resolveSeoHeadForSegment(origin, cleanPath, {
+      pageNum,
+      searchQuery,
+      platformSubdomain,
+    });
 
     if (resolved.httpStatus === 301 && resolved.redirectLocation) {
       return { html, status: 301, redirectLocation: resolved.redirectLocation };

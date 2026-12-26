@@ -4,10 +4,17 @@ import { Bot, CheckCircle2, Copy, ShieldCheck, RotateCcw } from 'lucide-react';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { useToast } from '../components/ui/Toast';
+import { getMainSiteOrigin, getMcpUrl, getPlatformSubdomain, isIveoProdHost } from '../lib/site';
 
 export default function AiAssistantsPage() {
   const { showToast } = useToast();
-  const mcpUrl = typeof window !== 'undefined' ? `${window.location.origin}/mcp` : 'https://iveo.site/mcp';
+  const mcpUrl = getMcpUrl();
+  const isMcpSubdomain =
+    typeof window !== 'undefined' && getPlatformSubdomain(window.location.hostname) === 'mcp';
+  const isProdSubdomain = isMcpSubdomain && isIveoProdHost();
+  const manageHref = isProdSubdomain
+    ? `${getMainSiteOrigin()}/dashboard/settings/mcp`
+    : '/dashboard/settings/mcp';
 
   const copyUrl = async () => {
     try {
@@ -43,13 +50,22 @@ export default function AiAssistantsPage() {
             </Button>
           </div>
           <div className="flex flex-wrap gap-2 pt-1">
-            <Button as={Link} to="/dashboard/settings/mcp" variant="primary" size="md">
-              <Bot size={15} className="mr-1.5" />
-              Manage assistants
-            </Button>
-            <Button as={Link} to="/developers" variant="secondary" size="md">
-              View Developer API docs
-            </Button>
+            {isProdSubdomain ? (
+              <Button as="a" href={manageHref} variant="primary" size="md">
+                <Bot size={15} className="mr-1.5" />
+                Manage assistants
+              </Button>
+            ) : (
+              <Button as={Link} to={manageHref} variant="primary" size="md">
+                <Bot size={15} className="mr-1.5" />
+                Manage assistants
+              </Button>
+            )}
+            {isMcpSubdomain ? null : (
+              <Button as={Link} to="/developers" variant="secondary" size="md">
+                View Developer API docs
+              </Button>
+            )}
           </div>
         </Card>
 

@@ -118,3 +118,83 @@ export function getSubdomainFromHostname(hostname: string): string | null {
 
   return null;
 }
+
+export type PlatformSubdomain = 'mcp' | 'api' | 'profile' | 'auth';
+
+const PLATFORM_SUBDOMAINS = new Set<PlatformSubdomain>(['mcp', 'api', 'profile', 'auth']);
+
+export function getPlatformSubdomain(hostname: string): PlatformSubdomain | null {
+  if (!hostname) return null;
+  const host = hostname.toLowerCase().trim().split(':')[0];
+  if (host.endsWith('.iveo.site')) {
+    const sub = host.slice(0, -'.iveo.site'.length) as PlatformSubdomain;
+    return PLATFORM_SUBDOMAINS.has(sub) ? sub : null;
+  }
+  if (host.endsWith('.localhost')) {
+    const sub = host.slice(0, -'.localhost'.length) as PlatformSubdomain;
+    return PLATFORM_SUBDOMAINS.has(sub) ? sub : null;
+  }
+  return null;
+}
+
+export function isIveoProdHost(hostname?: string): boolean {
+  const raw =
+    hostname ||
+    (typeof window !== 'undefined' ? window.location.hostname : '');
+  const host = raw.toLowerCase().trim().split(':')[0];
+  return host === 'iveo.site' || host.endsWith('.iveo.site');
+}
+
+export function getMainSiteOrigin(): string {
+  if (isIveoProdHost()) return 'https://iveo.site';
+  if (typeof window !== 'undefined' && window.location.origin) {
+    return window.location.origin;
+  }
+  return 'https://iveo.site';
+}
+
+export function getAuthOrigin(): string {
+  if (isIveoProdHost()) return 'https://auth.iveo.site';
+  if (typeof window !== 'undefined' && window.location.origin) {
+    return window.location.origin;
+  }
+  return 'https://auth.iveo.site';
+}
+
+export function getMcpUrl(): string {
+  if (isIveoProdHost()) return 'https://mcp.iveo.site/mcp';
+  if (typeof window !== 'undefined' && window.location.origin) {
+    return `${window.location.origin}/mcp`;
+  }
+  return 'https://mcp.iveo.site/mcp';
+}
+
+export function getApiBaseUrl(): string {
+  if (isIveoProdHost()) return 'https://api.iveo.site/v1';
+  if (typeof window !== 'undefined' && window.location.origin) {
+    const sub = getPlatformSubdomain(window.location.hostname);
+    return sub === 'api' ? `${window.location.origin}/v1` : `${window.location.origin}/api/v1`;
+  }
+  return 'https://api.iveo.site/v1';
+}
+
+export function getOpenApiSpecUrl(): string {
+  if (isIveoProdHost()) return 'https://api.iveo.site/openapi.json';
+  if (typeof window !== 'undefined' && window.location.origin) {
+    const sub = getPlatformSubdomain(window.location.hostname);
+    return sub === 'api' ? `${window.location.origin}/openapi.json` : `${window.location.origin}/api/developer/openapi.json`;
+  }
+  return 'https://api.iveo.site/openapi.json';
+}
+
+export function getDefaultDashboardDestination(): string {
+  if (typeof window !== 'undefined' && getPlatformSubdomain(window.location.hostname) === 'auth') {
+    if (isIveoProdHost()) return 'https://iveo.site/dashboard';
+    const port = window.location.port ? `:${window.location.port}` : '';
+    if (window.location.hostname.endsWith('.localhost')) {
+      return `${window.location.protocol}//localhost${port}/dashboard`;
+    }
+  }
+  return '/dashboard';
+}
+

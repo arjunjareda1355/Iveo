@@ -2,6 +2,7 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ClerkProvider } from '@clerk/react';
 import { CLERK_PUBLISHABLE_KEY, HAS_CLERK_KEY } from '../lib/env';
+import { getDefaultDashboardDestination } from '../lib/site';
 import { iveoAppearance, iveoClerkLocalization } from './appearance';
 
 interface ClerkRootProps {
@@ -49,7 +50,7 @@ export const ClerkRoot: React.FC<ClerkRootProps> = ({ children }) => {
       afterSignOutUrl="/"
       signInUrl="/login"
       signUpUrl="/signup"
-      signInFallbackRedirectUrl="/dashboard"
+      signInFallbackRedirectUrl={getDefaultDashboardDestination()}
       signUpFallbackRedirectUrl="/onboarding"
       supportEmail="help@iveo.site"
       routerPush={(to) => handleClerkNavigate(to, false)}

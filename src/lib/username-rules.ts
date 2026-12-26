@@ -46,6 +46,8 @@ export const RESERVED_USERNAMES: readonly string[] = [
   'pay',
   'pricing',
   'privacy',
+  'profile',
+  'profiles',
   'report',
   'robots',
   'robots.txt',

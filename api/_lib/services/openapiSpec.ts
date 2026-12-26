@@ -2,6 +2,25 @@ import { ALL_API_SCOPES, ALL_WEBHOOK_EVENTS, VALID_BLOCK_KINDS } from './types.t
 
 export function buildOpenApiSpec(origin: string) {
   const base = origin.replace(/\/+$/, '');
+  const hostname = (() => {
+    try {
+      return new URL(base).hostname.toLowerCase();
+    } catch {
+      return 'iveo.site';
+    }
+  })();
+  const isProdDomain = hostname === 'iveo.site' || hostname.endsWith('.iveo.site');
+  const servers = isProdDomain
+    ? [
+        { url: 'https://api.iveo.site/v1', description: 'Production API v1 (api.iveo.site)' },
+        { url: 'https://iveo.site/api/v1', description: 'Compatibility API v1' },
+      ]
+    : hostname.startsWith('api.')
+      ? [
+          { url: `${base}/v1`, description: 'Developer API v1' },
+          { url: `${base}/api/v1`, description: 'Compatibility API v1' },
+        ]
+      : [{ url: `${base}/api/v1`, description: 'Developer API v1' }];
   return {
     openapi: '3.1.0',
     info: {
@@ -10,9 +29,7 @@ export function buildOpenApiSpec(origin: string) {
       description:
         'Manage your Iveo link-in-bio profile, blocks, appearance, revisions, snapshots, analytics, and webhooks programmatically. Free for every account.',
     },
-    servers: [
-      { url: `${base}/api/v1`, description: 'Production API v1' },
-    ],
+    servers,
     security: [{ BearerAuth: [] }],
     components: {
       securitySchemes: {

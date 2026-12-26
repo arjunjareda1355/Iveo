@@ -6,7 +6,7 @@ import { classifySegment, normalizeUsername } from './_lib/usernames.ts';
 import { escapeHtml, injectHead, injectRootSsr } from './_lib/html.ts';
 import { loadPublicPage, type PublicPageServerData } from './_lib/publicPage.ts';
 import { dbGetRedirectTarget } from './_lib/azureSql.ts';
-import { ogImageAddress, pageAddress } from './_lib/site.ts';
+import { getPlatformSubdomainFromHost, ogImageAddress, pageAddress, type ServerPlatformSubdomain } from './_lib/site.ts';
 import { getPublicSiteSeoConfig } from '../src/lib/siteSeo.ts';
 import {
   buildAboutSsrHtml,
@@ -189,7 +189,7 @@ export default async function handler(req: any, res?: any): Promise<Response | v
 export async function resolveSeoHeadForSegment(
   origin: string,
   rawSegment: string,
-  options?: { pageNum?: number; searchQuery?: string }
+  options?: { pageNum?: number; searchQuery?: string; platformSubdomain?: ServerPlatformSubdomain | null }
 ): Promise<{
   tags: string;
   ssrBodyHtml: string;
@@ -204,6 +204,27 @@ export async function resolveSeoHeadForSegment(
   const canonicalOrigin = getCanonicalSiteOrigin();
   const cleanFull = (rawSegment || '').replace(/^\/+|\/+$/g, '').toLowerCase();
   const firstSegment = cleanFull.split('/')[0] || '';
+  const platformSub = options?.platformSubdomain || null;
+
+  if (platformSub === 'mcp' || platformSub === 'api' || platformSub === 'auth') {
+    const title =
+      platformSub === 'mcp'
+        ? 'Iveo MCP Server'
+        : platformSub === 'api'
+          ? 'Iveo Developer API'
+          : 'Sign in | Iveo';
+    const tags = `<title>${escapeHtml(title)}</title>
+    <meta name="robots" content="noindex, nofollow" />`;
+    return {
+      tags,
+      ssrBodyHtml: '',
+      cacheControl: 'no-store',
+      failed: false,
+      foundProfile: false,
+      httpStatus: 200,
+      xRobotsTag: 'noindex, nofollow',
+    };
+  }
 
   if (firstSegment === 'embed') {
     const rawUser = cleanFull.split('/')[1] || '';
@@ -226,6 +247,17 @@ export async function resolveSeoHeadForSegment(
   }
 
   if (!cleanFull || ['@vite', '@react-refresh', '@fs', '@id'].includes(firstSegment)) {
+    if (platformSub === 'profile') {
+      return {
+        tags: `<title>Profiles | Iveo</title>\n    <meta name="robots" content="noindex, nofollow" />`,
+        ssrBodyHtml: '',
+        cacheControl: 'no-store',
+        failed: false,
+        foundProfile: false,
+        httpStatus: 200,
+        xRobotsTag: 'noindex, nofollow',
+      };
+    }
     return {
       tags: buildMainDomainHeadTags(origin),
       ssrBodyHtml: buildLandingSsrHtml(origin),
@@ -239,10 +271,14 @@ export async function resolveSeoHeadForSegment(
 
   const hasAtPrefix = firstSegment.startsWith('@');
   const segmentKind = classifySegment(firstSegment);
+  const allowProfileLookup =
+    (hasAtPrefix || platformSub === 'profile') &&
+    (segmentKind === 'username' || (hasAtPrefix && segmentKind === 'reserved')) &&
+    !cleanFull.includes('/');
   let pageData: PublicPageServerData | null = null;
   let failed = false;
 
-  if (hasAtPrefix && (segmentKind === 'username' || segmentKind === 'reserved') && !cleanFull.includes('/')) {
+  if (allowProfileLookup) {
     const cleanUser = normalizeUsername(firstSegment);
     if (cleanUser) {
       try {
@@ -430,10 +466,13 @@ async function handleRequest(request: Request, isHead: boolean): Promise<Respons
         : url.pathname;
   const pageParam = parseInt(url.searchParams.get('page') || '1', 10);
   const searchQuery = url.searchParams.get('q') || '';
+  const incomingHost = request.headers.get('x-forwarded-host') || request.headers.get('host') || url.hostname;
+  const platformSubdomain = getPlatformSubdomainFromHost(incomingHost);
 
   const resolved = await resolveSeoHeadForSegment(origin, rawSegment, {
     pageNum: Number.isFinite(pageParam) && pageParam > 0 ? pageParam : 1,
     searchQuery,
+    platformSubdomain,
   });
   if (resolved.httpStatus === 301 && resolved.redirectLocation) {
     return new Response(null, {

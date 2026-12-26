@@ -46,6 +46,8 @@ export const RESERVED = new Set([
   'pay',
   'pricing',
   'privacy',
+  'profile',
+  'profiles',
   'report',
   'robots',
   'robots.txt',

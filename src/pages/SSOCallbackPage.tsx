@@ -2,6 +2,7 @@ import React from 'react';
 import { AuthenticateWithRedirectCallback } from '@clerk/react';
 import { AuthLayout } from '../auth/AuthLayout';
 import { Loader } from '../components/ui/Loader';
+import { getDefaultDashboardDestination } from '../lib/site';
 import { usePageMeta } from '../hooks/usePageMeta';
 
 export const SSOCallbackPage: React.FC = () => {
@@ -11,7 +12,7 @@ export const SSOCallbackPage: React.FC = () => {
     <AuthLayout title="Completing sign in... | iveo" mode="callback">
       <div className="w-full py-4 flex flex-col items-start gap-5">
         <AuthenticateWithRedirectCallback
-          signInFallbackRedirectUrl="/dashboard"
+          signInFallbackRedirectUrl={getDefaultDashboardDestination()}
           signUpFallbackRedirectUrl="/onboarding"
           continueSignUpUrl="/signup/continue"
         />

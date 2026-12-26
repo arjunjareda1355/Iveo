@@ -48,6 +48,7 @@ import {
   updateProfileForActor,
   updateWebhookForActor,
 } from './services/index.ts';
+import { resolveRequestSubdomainEndpoints } from './site.ts';
 import type { ServiceActorContext } from './services/index.ts';
 
 export function applyMcpCors(res: any): void {
@@ -66,11 +67,20 @@ export async function handleMcpCorsPreflight(_req: any, res: any) {
   return res.status(204).end();
 }
 
+export function applyApiCors(res: any): void {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Accept');
+  res.setHeader('Access-Control-Max-Age', '86400');
+}
+
+export async function handleApiCorsPreflight(_req: any, res: any) {
+  applyApiCors(res);
+  return res.status(204).end();
+}
+
 function resolveOrigin(req: any): string {
-  const host = String(req.headers?.['x-forwarded-host'] || req.headers?.host || 'iveo.site').split(',')[0].trim();
-  const rawProto = String(req.headers?.['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim().toLowerCase();
-  const isLocal = /^((?:[a-z0-9-]+\.)*localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
-  return isLocal ? `${rawProto === 'https' ? 'https' : 'http'}://${host}` : `https://${host}`;
+  return resolveRequestSubdomainEndpoints(req).origin;
 }
 
 async function resolveClerkDashboardActor(
@@ -257,7 +267,8 @@ export async function handleMcpEndpoint(req: any, res: any) {
     return res.status(204).end();
   }
 
-  const origin = resolveOrigin(req);
+  const endpoints = resolveRequestSubdomainEndpoints(req);
+  const origin = endpoints.origin;
   const reqPath = String(req.path || req.url || '').toLowerCase();
   const prMetaUrl = reqPath.startsWith('/api/mcp')
     ? `${origin}/.well-known/oauth-protected-resource/api/mcp`
@@ -279,7 +290,7 @@ export async function handleMcpEndpoint(req: any, res: any) {
       protocol: 'MCP Streamable HTTP (JSON-RPC 2.0)',
       oauthMetadata: `${origin}/.well-known/oauth-authorization-server`,
       protectedResource: prMetaUrl,
-      endpoint: `${origin}/mcp`,
+      endpoint: endpoints.mcpUrl,
     });
   }
 
@@ -326,7 +337,7 @@ export async function handleMcpEndpoint(req: any, res: any) {
 export async function handleMcpOverview(req: any, res: any) {
   const auth = await resolveClerkDashboardActor(req);
   if (!auth.ok) return res.status(auth.status).json({ error: auth.error, message: auth.message });
-  const origin = resolveOrigin(req);
+  const endpoints = resolveRequestSubdomainEndpoints(req);
 
   const [clientsRes, pendingRes, tokensRes, webhooksRes, revisionsRes, snapshotsRes, auditRes] = await Promise.all([
     listMcpClientsForActor(auth.actor),
@@ -342,8 +353,9 @@ export async function handleMcpOverview(req: any, res: any) {
     ok: true,
     data: {
       username: auth.username,
-      mcpUrl: `${origin}/mcp`,
-      apiBaseUrl: `${origin}/api/v1`,
+      mcpUrl: endpoints.mcpUrl,
+      apiBaseUrl: endpoints.apiBaseUrl,
+      openApiUrl: endpoints.openApiUrl,
       activeClients: clientsRes.ok ? clientsRes.data.filter((c) => c.status === 'active').length : 0,
       pendingCount: pendingRes.ok ? pendingRes.data.length : 0,
       activeTokens: tokensRes.ok ? tokensRes.data.filter((t) => t.status === 'active').length : 0,
@@ -552,21 +564,27 @@ export async function handleDeveloperNotificationsUpdate(req: any, res: any) {
 }
 
 export async function handleOpenApiSpec(req: any, res: any) {
+  applyApiCors(res);
+  if ((req.method || '').toUpperCase() === 'OPTIONS') return res.status(204).end();
   res.setHeader('Cache-Control', 'public, max-age=300');
   return res.status(200).json(buildOpenApiSpec(resolveOrigin(req)));
 }
 
 // =====================================================================
-// Developer REST API v1 (/api/v1/*)
+// Developer REST API v1 (/api/v1/* and api.iveo.site/v1/*)
 // =====================================================================
 
 export async function handlePublicApiV1(req: any, res: any) {
+  applyApiCors(res);
+  const method = (req.method || 'GET').toUpperCase();
+  if (method === 'OPTIONS') {
+    return res.status(204).end();
+  }
   const auth = await authenticateApiToken(req.headers?.authorization);
   if (!auth.ok) {
     return res.status(auth.status).json({ error: 'unauthorized', message: auth.message });
   }
   const { actor, username } = auth;
-  const method = (req.method || 'GET').toUpperCase();
   const rawSub = String(req.params?.subpath || req.params?.[0] || req.query?.subpath || '');
   const segments = rawSub.split('/').map((s) => s.trim()).filter(Boolean);
 
