@@ -276,6 +276,12 @@ async function ensureSchema(pool: sql.ConnectionPool): Promise<void> {
     `;
 
     await pool.request().query(migrationSql);
+    try {
+      const { ensurePlatformSchema } = await import('./services/platformStore.ts');
+      await ensurePlatformSchema(pool);
+    } catch {
+      // Platform schema retry happens lazily on first platformStore access
+    }
     schemaEnsured = true;
   } catch {
     // Ignore schema errors on unavailable connections

@@ -424,6 +424,47 @@ async function startServer() {
   app.get('/api/link-password/status', dbHandlers.handleGetProtectedLinkIds);
   app.post('/api/account/delete', dbHandlers.handleDeleteAccount);
 
+  // 4.05 MCP Server, OAuth 2.1, Revisions, Snapshots, API Tokens, Webhooks & Developer API v1
+  const platformHandlers = await import('./api/_lib/platform-handlers.ts');
+  app.get('/.well-known/oauth-authorization-server', platformHandlers.handleOAuthAuthorizationServerMeta);
+  app.get('/.well-known/oauth-protected-resource', platformHandlers.handleOAuthProtectedResourceMeta);
+  app.post('/oauth/register', platformHandlers.handleOAuthRegister);
+  app.get('/oauth/client-info', platformHandlers.handleOAuthClientInfo);
+  app.post('/oauth/authorize', platformHandlers.handleOAuthAuthorize);
+  app.post('/oauth/token', platformHandlers.handleOAuthToken);
+  app.post('/oauth/revoke', platformHandlers.handleOAuthRevoke);
+  app.all('/mcp', platformHandlers.handleMcpEndpoint);
+  app.all('/api/mcp', platformHandlers.handleMcpEndpoint);
+
+  app.get('/api/mcp/overview', platformHandlers.handleMcpOverview);
+  app.get('/api/mcp/clients', platformHandlers.handleMcpClientsList);
+  app.patch('/api/mcp/clients/:id', platformHandlers.handleMcpClientUpdate);
+  app.post('/api/mcp/clients/:id/revoke', platformHandlers.handleMcpClientRevoke);
+  app.get('/api/mcp/pending', platformHandlers.handleMcpPendingList);
+  app.post('/api/mcp/pending/:id/decide', platformHandlers.handleMcpPendingDecide);
+  app.get('/api/mcp/activity', platformHandlers.handleMcpActivityList);
+  app.get('/api/mcp/revisions', platformHandlers.handleMcpRevisionsList);
+  app.post('/api/mcp/revisions/:id/restore', platformHandlers.handleMcpRevisionRestore);
+  app.get('/api/mcp/snapshots', platformHandlers.handleMcpSnapshotsList);
+  app.post('/api/mcp/snapshots', platformHandlers.handleMcpSnapshotCreate);
+  app.post('/api/mcp/snapshots/:id/restore', platformHandlers.handleMcpSnapshotRestore);
+  app.delete('/api/mcp/snapshots/:id', platformHandlers.handleMcpSnapshotDelete);
+
+  app.get('/api/developer/openapi.json', platformHandlers.handleOpenApiSpec);
+  app.get('/api/developer/tokens', platformHandlers.handleDeveloperTokensList);
+  app.post('/api/developer/tokens', platformHandlers.handleDeveloperTokenCreate);
+  app.delete('/api/developer/tokens/:id', platformHandlers.handleDeveloperTokenRevoke);
+  app.get('/api/developer/webhooks', platformHandlers.handleDeveloperWebhooksList);
+  app.post('/api/developer/webhooks', platformHandlers.handleDeveloperWebhookCreate);
+  app.patch('/api/developer/webhooks/:id', platformHandlers.handleDeveloperWebhookUpdate);
+  app.delete('/api/developer/webhooks/:id', platformHandlers.handleDeveloperWebhookDelete);
+  app.post('/api/developer/webhooks/:id/test', platformHandlers.handleDeveloperWebhookTest);
+  app.get('/api/developer/webhooks/:id/deliveries', platformHandlers.handleDeveloperWebhookDeliveries);
+  app.get('/api/developer/notifications', platformHandlers.handleDeveloperNotificationsGet);
+  app.patch('/api/developer/notifications', platformHandlers.handleDeveloperNotificationsUpdate);
+
+  app.all('/api/v1/*', platformHandlers.handlePublicApiV1);
+
   // 4.1 Safe CORS image proxy for HD Canvas business card export (external avatars)
   app.get('/api/proxy-image', async (req, res) => {
     const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';

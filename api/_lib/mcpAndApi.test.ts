@@ -1,0 +1,542 @@
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const TEMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'iveo-mcp-api-test-'));
+process.env.IVEO_DATA_DIR = TEMP_DIR;
+process.env.LOCAL_DATA_DIR = TEMP_DIR;
+process.env.IVEO_DISABLE_REMOTE_DB = '1';
+delete process.env.CLERK_SECRET_KEY;
+
+const { dbSaveProfile } = await import('./azureSql.ts');
+const {
+  buildOpenApiSpec,
+  computePkceS256,
+  decryptWebhookSecret,
+  encryptWebhookSecret,
+  getAuthorizationServerMetadata,
+  getProtectedResourceMetadata,
+  resetPlatformSchemaCacheForTests,
+  signWebhookPayload,
+  validateWebhookUrl,
+  verifyWebhookSignature,
+} = await import('./services/index.ts');
+const {
+  handleDeveloperNotificationsGet,
+  handleDeveloperNotificationsUpdate,
+  handleDeveloperTokenCreate,
+  handleDeveloperTokenRevoke,
+  handleDeveloperTokensList,
+  handleDeveloperWebhookCreate,
+  handleDeveloperWebhooksList,
+  handleMcpClientRevoke,
+  handleMcpClientUpdate,
+  handleMcpEndpoint,
+  handleMcpOverview,
+  handleMcpPendingDecide,
+  handleMcpPendingList,
+  handleOAuthAuthorize,
+  handleOAuthRegister,
+  handleOAuthToken,
+  handlePublicApiV1,
+} = await import('./platform-handlers.ts');
+const { clearClerkActorCacheForTests } = await import('./clerkAuth.ts');
+
+function createMockRes() {
+  const headers: Record<string, string> = {};
+  const state: { statusCode: number; body: any } = { statusCode: 200, body: null };
+  const res: any = {
+    setHeader(k: string, v: string) {
+      headers[k.toLowerCase()] = v;
+    },
+    status(code: number) {
+      state.statusCode = code;
+      return res;
+    },
+    json(payload: any) {
+      state.body = payload;
+      return res;
+    },
+    send(payload: any) {
+      state.body = payload;
+      return res;
+    },
+    end() {
+      return res;
+    },
+    get state() {
+      return state;
+    },
+    get headers() {
+      return headers;
+    },
+  };
+  return res;
+}
+
+function makeReq(opts: {
+  method?: string;
+  headers?: Record<string, string>;
+  query?: Record<string, string>;
+  params?: Record<string, string>;
+  body?: any;
+}) {
+  return {
+    method: opts.method || 'GET',
+    headers: { host: 'iveo.site', ...(opts.headers || {}) },
+    query: opts.query || {},
+    params: opts.params || {},
+    body: opts.body || {},
+    protocol: 'https',
+  } as any;
+}
+
+describe('Phases 3–7: OAuth 2.1, MCP Server, Review Queue, API v1, Webhooks & Notifications', () => {
+  const USER = {
+    userId: 'user_mcp_alice',
+    username: 'mcpalice',
+    email: 'mcpalice@example.com',
+  };
+  const userHeaders = {
+    'x-user-id': USER.userId,
+    'x-user-email': USER.email,
+  };
+
+  before(async () => {
+    await dbSaveProfile(
+      {
+        userId: USER.userId,
+        username: USER.username,
+        primaryEmail: USER.email,
+        displayName: 'MCP Alice',
+        bio: 'Testing MCP & API',
+        plan: 'free',
+        createdAt: '2027-05-01T00:00:00.000Z',
+      },
+      { allowPrivilegedFields: true }
+    );
+  });
+
+  after(() => {
+    resetPlatformSchemaCacheForTests();
+    clearClerkActorCacheForTests();
+    fs.rmSync(TEMP_DIR, { recursive: true, force: true });
+  });
+
+  it('publishes valid OAuth 2.1 discovery metadata and rejects insecure dynamic registrations', async () => {
+    const asMeta = getAuthorizationServerMetadata('https://iveo.site');
+    assert.equal(asMeta.code_challenge_methods_supported[0], 'S256');
+    const prMeta = getProtectedResourceMetadata('https://iveo.site');
+    assert.equal(prMeta.resource, 'https://iveo.site/mcp');
+
+    const badReg = createMockRes();
+    await handleOAuthRegister(
+      makeReq({
+        method: 'POST',
+        body: { client_name: 'Bad', redirect_uris: ['http://evil.example/cb'] },
+      }),
+      badReg
+    );
+    assert.equal(badReg.state.statusCode, 400);
+
+    const goodReg = createMockRes();
+    await handleOAuthRegister(
+      makeReq({
+        method: 'POST',
+        body: { client_name: 'Claude Desktop', redirect_uris: ['http://127.0.0.1:4321/callback'] },
+      }),
+      goodReg
+    );
+    assert.equal(goodReg.state.statusCode, 201);
+    assert.ok(goodReg.state.body.client_id);
+  });
+
+  it('completes OAuth 2.1 PKCE S256 flow, enforces MCP permissions, queues ask actions, supports approve/reject, and revokes', async () => {
+    // 1. Register client
+    const regRes = createMockRes();
+    await handleOAuthRegister(
+      makeReq({
+        method: 'POST',
+        body: { client_name: 'Cursor', redirect_uris: ['https://cursor.example/oauth/cb'] },
+      }),
+      regRes
+    );
+    const clientId = regRes.state.body.client_id;
+
+    // 2. PKCE challenge
+    const verifier = crypto.randomBytes(32).toString('base64url');
+    const challenge = computePkceS256(verifier);
+
+    // 3. Reject missing/plain PKCE
+    const plainRes = createMockRes();
+    await handleOAuthAuthorize(
+      makeReq({
+        method: 'POST',
+        headers: userHeaders,
+        body: {
+          client_id: clientId,
+          redirect_uri: 'https://cursor.example/oauth/cb',
+          code_challenge: challenge,
+          code_challenge_method: 'plain',
+        },
+      }),
+      plainRes
+    );
+    assert.equal(plainRes.state.statusCode, 400);
+
+    // 4. Approve with profile: allow, blocks: ask, contacts: off
+    const authRes = createMockRes();
+    await handleOAuthAuthorize(
+      makeReq({
+        method: 'POST',
+        headers: userHeaders,
+        body: {
+          client_id: clientId,
+          client_name: 'Cursor',
+          redirect_uri: 'https://cursor.example/oauth/cb',
+          code_challenge: challenge,
+          code_challenge_method: 'S256',
+          permissions: {
+            profile: 'allow',
+            blocks: 'ask',
+            appearance: 'read',
+            contacts: 'off',
+            analytics: 'read',
+          },
+        },
+      }),
+      authRes
+    );
+    assert.equal(authRes.state.statusCode, 200);
+    const code = authRes.state.body.data.code;
+    const clientRecordId = authRes.state.body.data.client.id;
+
+    // 5. Wrong verifier rejected
+    const badTok = createMockRes();
+    await handleOAuthToken(
+      makeReq({
+        method: 'POST',
+        body: {
+          grant_type: 'authorization_code',
+          code,
+          code_verifier: 'wrong-verifier-value',
+          redirect_uri: 'https://cursor.example/oauth/cb',
+          client_id: clientId,
+        },
+      }),
+      badTok
+    );
+    assert.equal(badTok.state.statusCode, 400);
+
+    // 6. Exchange code with valid verifier
+    const tokRes = createMockRes();
+    await handleOAuthToken(
+      makeReq({
+        method: 'POST',
+        body: {
+          grant_type: 'authorization_code',
+          code,
+          code_verifier: verifier,
+          redirect_uri: 'https://cursor.example/oauth/cb',
+          client_id: clientId,
+        },
+      }),
+      tokRes
+    );
+    assert.equal(tokRes.state.statusCode, 200);
+    const accessToken = tokRes.state.body.access_token;
+    const refreshToken = tokRes.state.body.refresh_token;
+    assert.ok(accessToken.startsWith('iveo_mcp_at_'));
+
+    // 7. Replaying auth code fails
+    const replayRes = createMockRes();
+    await handleOAuthToken(
+      makeReq({
+        method: 'POST',
+        body: {
+          grant_type: 'authorization_code',
+          code,
+          code_verifier: verifier,
+          redirect_uri: 'https://cursor.example/oauth/cb',
+          client_id: clientId,
+        },
+      }),
+      replayRes
+    );
+    assert.equal(replayRes.state.statusCode, 400);
+
+    const mcpHeaders = { authorization: `Bearer ${accessToken}` };
+
+    // 8. MCP initialize
+    const initRes = createMockRes();
+    await handleMcpEndpoint(
+      makeReq({ method: 'POST', headers: mcpHeaders, body: { jsonrpc: '2.0', id: 1, method: 'initialize' } }),
+      initRes
+    );
+    assert.equal(initRes.state.statusCode, 200);
+    assert.equal(initRes.state.body.result.serverInfo.name, 'iveo-mcp');
+
+    // 9. tools/list hides contacts (off) and update_appearance (read)
+    const listRes = createMockRes();
+    await handleMcpEndpoint(
+      makeReq({ method: 'POST', headers: mcpHeaders, body: { jsonrpc: '2.0', id: 2, method: 'tools/list' } }),
+      listRes
+    );
+    const toolNames = listRes.state.body.result.tools.map((t: any) => t.name);
+    assert.ok(toolNames.includes('update_profile'));
+    assert.ok(toolNames.includes('create_block'));
+    assert.ok(toolNames.includes('get_appearance'));
+    assert.equal(toolNames.includes('list_contacts'), false);
+    assert.equal(toolNames.includes('update_appearance'), false);
+
+    // 10. update_profile executes immediately (allow)
+    const profCall = createMockRes();
+    await handleMcpEndpoint(
+      makeReq({
+        method: 'POST',
+        headers: mcpHeaders,
+        body: {
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/call',
+          params: { name: 'update_profile', arguments: { displayName: 'MCP Updated Alice' } },
+        },
+      }),
+      profCall
+    );
+    assert.equal(profCall.state.body.result.isError, undefined);
+    assert.ok(profCall.state.body.result.content[0].text.includes('MCP Updated Alice'));
+
+    // 11. create_block queues in Review Queue (ask)
+    const blkCall = createMockRes();
+    await handleMcpEndpoint(
+      makeReq({
+        method: 'POST',
+        headers: mcpHeaders,
+        body: {
+          jsonrpc: '2.0',
+          id: 4,
+          method: 'tools/call',
+          params: { name: 'create_block', arguments: { kind: 'link', title: 'Queued Link', url: 'https://example.com' } },
+        },
+      }),
+      blkCall
+    );
+    const blkParsed = JSON.parse(blkCall.state.body.result.content[0].text);
+    assert.equal(blkParsed.status, 'pending_review');
+
+    // 12. Approve queued block
+    const pendingRes = createMockRes();
+    await handleMcpPendingList(makeReq({ headers: userHeaders }), pendingRes);
+    assert.equal(pendingRes.state.body.data.length, 1);
+
+    const approveRes = createMockRes();
+    await handleMcpPendingDecide(
+      makeReq({
+        method: 'POST',
+        headers: userHeaders,
+        params: { id: blkParsed.pendingActionId },
+        body: { decision: 'approve' },
+      }),
+      approveRes
+    );
+    assert.equal(approveRes.state.statusCode, 200);
+    assert.equal(approveRes.state.body.data.action.status, 'approved');
+    assert.equal(approveRes.state.body.data.result.title, 'Queued Link');
+
+    // 13. Calling denied tool (list_contacts when off) returns isError
+    const deniedCall = createMockRes();
+    await handleMcpEndpoint(
+      makeReq({
+        method: 'POST',
+        headers: mcpHeaders,
+        body: { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'list_contacts', arguments: {} } },
+      }),
+      deniedCall
+    );
+    assert.equal(deniedCall.state.body.result.isError, true);
+
+    // 14. Refresh token rotation
+    const refreshRes = createMockRes();
+    await handleOAuthToken(
+      makeReq({
+        method: 'POST',
+        body: { grant_type: 'refresh_token', refresh_token: refreshToken, client_id: clientId },
+      }),
+      refreshRes
+    );
+    assert.equal(refreshRes.state.statusCode, 200);
+    const newAccessToken = refreshRes.state.body.access_token;
+
+    // 15. Update permissions & revoke client
+    const updClient = createMockRes();
+    await handleMcpClientUpdate(
+      makeReq({
+        method: 'PATCH',
+        headers: userHeaders,
+        params: { id: clientRecordId },
+        body: { permissions: { blocks: 'allow' } },
+      }),
+      updClient
+    );
+    assert.equal(updClient.state.statusCode, 200);
+    assert.equal(updClient.state.body.data.permissions.blocks, 'allow');
+
+    const revRes = createMockRes();
+    await handleMcpClientRevoke(
+      makeReq({ method: 'POST', headers: userHeaders, params: { id: clientRecordId } }),
+      revRes
+    );
+    assert.equal(revRes.state.statusCode, 200);
+
+    // 16. Revoked client token immediately returns 401
+    const afterRev = createMockRes();
+    await handleMcpEndpoint(
+      makeReq({
+        method: 'POST',
+        headers: { authorization: `Bearer ${newAccessToken}` },
+        body: { jsonrpc: '2.0', id: 6, method: 'tools/list' },
+      }),
+      afterRev
+    );
+    assert.equal(afterRev.state.statusCode, 401);
+  });
+
+  it('issues scoped API tokens (iveo_pat_...), serves /api/v1/*, enforces scopes, and revokes', async () => {
+    const createRes = createMockRes();
+    await handleDeveloperTokenCreate(
+      makeReq({
+        method: 'POST',
+        headers: userHeaders,
+        body: { name: 'Read Only', scopes: ['profile:read', 'blocks:read'], expiresInDays: 30 },
+      }),
+      createRes
+    );
+    assert.equal(createRes.state.statusCode, 201);
+    const secret = createRes.state.body.data.secret;
+    const tokenId = createRes.state.body.data.token.id;
+    assert.ok(secret.startsWith('iveo_pat_'));
+
+    const listRes = createMockRes();
+    await handleDeveloperTokensList(makeReq({ headers: userHeaders }), listRes);
+    assert.equal(listRes.state.body.data.length, 1);
+    assert.equal('tokenHash' in listRes.state.body.data[0], false);
+
+    // Allowed GET /api/v1/blocks
+    const blocksRes = createMockRes();
+    await handlePublicApiV1(
+      makeReq({
+        method: 'GET',
+        headers: { authorization: `Bearer ${secret}` },
+        params: { subpath: 'blocks' },
+      }),
+      blocksRes
+    );
+    assert.equal(blocksRes.state.statusCode, 200);
+    assert.equal(blocksRes.state.body.data.length, 1);
+
+    // Forbidden POST /api/v1/blocks (missing blocks:write)
+    const forbidRes = createMockRes();
+    await handlePublicApiV1(
+      makeReq({
+        method: 'POST',
+        headers: { authorization: `Bearer ${secret}` },
+        params: { subpath: 'blocks' },
+        body: { kind: 'link', title: 'Should Fail', url: 'https://example.com' },
+      }),
+      forbidRes
+    );
+    assert.equal(forbidRes.state.statusCode, 403);
+    assert.equal(forbidRes.state.body.error, 'insufficient_scope');
+
+    // Revoke token -> immediate 401
+    const revokeRes = createMockRes();
+    await handleDeveloperTokenRevoke(
+      makeReq({ method: 'DELETE', headers: userHeaders, params: { id: tokenId } }),
+      revokeRes
+    );
+    assert.equal(revokeRes.state.statusCode, 200);
+
+    const afterRev = createMockRes();
+    await handlePublicApiV1(
+      makeReq({
+        method: 'GET',
+        headers: { authorization: `Bearer ${secret}` },
+        params: { subpath: 'profile' },
+      }),
+      afterRev
+    );
+    assert.equal(afterRev.state.statusCode, 401);
+  });
+
+  it('protects webhooks against SSRF, encrypts secrets, verifies HMAC signatures, and updates notification prefs', async () => {
+    // SSRF checks
+    assert.equal(validateWebhookUrl('https://hooks.example.com/iveo').ok, true);
+    assert.equal(validateWebhookUrl('http://hooks.example.com/iveo').ok, false);
+    assert.equal(validateWebhookUrl('https://127.0.0.1/hook').ok, false);
+    assert.equal(validateWebhookUrl('https://169.254.169.254/latest/meta-data').ok, false);
+    assert.equal(validateWebhookUrl('https://10.0.0.5/internal').ok, false);
+    assert.equal(validateWebhookUrl('https://localhost:3000/hook').ok, false);
+
+    // Encryption & HMAC round-trip
+    const raw = 'whsec_test_secret_abc';
+    const enc = encryptWebhookSecret(raw);
+    assert.notEqual(enc, raw);
+    assert.equal(decryptWebhookSecret(enc), raw);
+
+    const body = '{"id":"evt_1","type":"block.created"}';
+    const ts = '1700000000';
+    const sig = signWebhookPayload(body, ts, raw);
+    assert.equal(verifyWebhookSignature(body, ts, raw, sig), true);
+    assert.equal(verifyWebhookSignature(body + 'x', ts, raw, sig), false);
+
+    // Create webhook & ensure secret omitted from list
+    const whRes = createMockRes();
+    await handleDeveloperWebhookCreate(
+      makeReq({
+        method: 'POST',
+        headers: userHeaders,
+        body: { url: 'https://hooks.example.com/iveo', events: ['block.created'] },
+      }),
+      whRes
+    );
+    assert.equal(whRes.state.statusCode, 201);
+    assert.ok(whRes.state.body.data.signingSecret.startsWith('whsec_'));
+
+    const whList = createMockRes();
+    await handleDeveloperWebhooksList(makeReq({ headers: userHeaders }), whList);
+    assert.equal(whList.state.body.data.length, 1);
+    assert.equal('secretCiphertext' in whList.state.body.data[0], false);
+
+    // Notification prefs
+    const npUpd = createMockRes();
+    await handleDeveloperNotificationsUpdate(
+      makeReq({
+        method: 'PATCH',
+        headers: userHeaders,
+        body: { digestFrequency: 'weekly', notifyPendingApprovals: true },
+      }),
+      npUpd
+    );
+    assert.equal(npUpd.state.statusCode, 200);
+    assert.equal(npUpd.state.body.data.digestFrequency, 'weekly');
+
+    const npGet = createMockRes();
+    await handleDeveloperNotificationsGet(makeReq({ headers: userHeaders }), npGet);
+    assert.equal(npGet.state.body.data.digestFrequency, 'weekly');
+
+    // OpenAPI spec & overview
+    const spec = buildOpenApiSpec('https://iveo.site');
+    assert.equal(spec.openapi, '3.1.0');
+    assert.ok(spec.paths['/blocks']);
+    assert.ok(spec.paths['/webhooks']);
+
+    const ovRes = createMockRes();
+    await handleMcpOverview(makeReq({ headers: userHeaders }), ovRes);
+    assert.equal(ovRes.state.statusCode, 200);
+    assert.equal(ovRes.state.body.data.webhookCount, 1);
+  });
+});

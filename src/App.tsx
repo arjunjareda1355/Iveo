@@ -28,6 +28,10 @@ const DiscoverPage = lazyWithRetry(() => import('./pages/DiscoverPage'), 'Discov
 const SeoAdminPage = lazyWithRetry(() => import('./pages/SeoAdminPage'), 'SeoAdminPage');
 const EmbedProfilePage = lazyWithRetry(() => import('./pages/EmbedProfilePage'), 'EmbedProfilePage');
 const ReportPage = lazyWithRetry(() => import('./pages/ReportPage'), 'ReportPage');
+const McpSettingsPage = lazyWithRetry(() => import('./pages/McpSettingsPage'), 'McpSettingsPage');
+const OAuthConsentPage = lazyWithRetry(() => import('./pages/OAuthConsentPage'), 'OAuthConsentPage');
+const DevelopersPage = lazyWithRetry(() => import('./pages/DevelopersPage'), 'DevelopersPage');
+const AiAssistantsPage = lazyWithRetry(() => import('./pages/AiAssistantsPage'), 'AiAssistantsPage');
 const NotFound = lazyWithRetry(() => import('./pages/NotFound'), 'NotFound');
 
 // Scroll to top (or hash target) on route change
@@ -240,6 +244,17 @@ export default function App() {
               </RequireOnboarded>
             }
           />
+          <Route
+            path="/dashboard/settings/mcp"
+            element={
+              <RequireOnboarded>
+                <McpSettingsPage />
+              </RequireOnboarded>
+            }
+          />
+          <Route path="/oauth/consent" element={<OAuthConsentPage />} />
+          <Route path="/developers" element={<DevelopersPage />} />
+          <Route path="/ai" element={<AiAssistantsPage />} />
 
           {/* 5. Account (Signed in) */}
           <Route path="/account" element={<AccountPage />} />

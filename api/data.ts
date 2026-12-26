@@ -89,6 +89,42 @@ import {
   generateSitemapPageXml,
   generateSitemapXml,
 } from './_lib/seoService.ts';
+import {
+  handleDeveloperNotificationsGet,
+  handleDeveloperNotificationsUpdate,
+  handleDeveloperTokenCreate,
+  handleDeveloperTokenRevoke,
+  handleDeveloperTokensList,
+  handleDeveloperWebhookCreate,
+  handleDeveloperWebhookDelete,
+  handleDeveloperWebhookDeliveries,
+  handleDeveloperWebhookTest,
+  handleDeveloperWebhookUpdate,
+  handleDeveloperWebhooksList,
+  handleMcpActivityList,
+  handleMcpClientRevoke,
+  handleMcpClientUpdate,
+  handleMcpClientsList,
+  handleMcpEndpoint,
+  handleMcpOverview,
+  handleMcpPendingDecide,
+  handleMcpPendingList,
+  handleMcpRevisionRestore,
+  handleMcpRevisionsList,
+  handleMcpSnapshotCreate,
+  handleMcpSnapshotDelete,
+  handleMcpSnapshotRestore,
+  handleMcpSnapshotsList,
+  handleOAuthAuthorizationServerMeta,
+  handleOAuthAuthorize,
+  handleOAuthClientInfo,
+  handleOAuthProtectedResourceMeta,
+  handleOAuthRegister,
+  handleOAuthRevoke,
+  handleOAuthToken,
+  handleOpenApiSpec,
+  handlePublicApiV1,
+} from './_lib/platform-handlers.ts';
 
 export const dynamic = 'force-dynamic';
 
@@ -330,6 +366,65 @@ async function dispatchNode(action: string, req: any, res: any) {
       res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=600');
       return res.status(200).send(xml);
     }
+    case 'oauth-as-meta':
+      return handleOAuthAuthorizationServerMeta(req, res);
+    case 'oauth-pr-meta':
+      return handleOAuthProtectedResourceMeta(req, res);
+    case 'oauth-register':
+      return handleOAuthRegister(req, res);
+    case 'oauth-client-info':
+      return handleOAuthClientInfo(req, res);
+    case 'oauth-authorize':
+      return handleOAuthAuthorize(req, res);
+    case 'oauth-token':
+      return handleOAuthToken(req, res);
+    case 'oauth-revoke':
+      return handleOAuthRevoke(req, res);
+    case 'mcp':
+      return handleMcpEndpoint(req, res);
+    case 'mcp-overview':
+      return handleMcpOverview(req, res);
+    case 'mcp-clients':
+      if (method === 'PATCH') return handleMcpClientUpdate(req, res);
+      return handleMcpClientsList(req, res);
+    case 'mcp-client-revoke':
+      return handleMcpClientRevoke(req, res);
+    case 'mcp-pending':
+      return handleMcpPendingList(req, res);
+    case 'mcp-pending-decide':
+      return handleMcpPendingDecide(req, res);
+    case 'mcp-activity':
+      return handleMcpActivityList(req, res);
+    case 'mcp-revisions':
+      return handleMcpRevisionsList(req, res);
+    case 'mcp-revision-restore':
+      return handleMcpRevisionRestore(req, res);
+    case 'mcp-snapshots':
+      if (method === 'POST') return handleMcpSnapshotCreate(req, res);
+      if (method === 'DELETE') return handleMcpSnapshotDelete(req, res);
+      return handleMcpSnapshotsList(req, res);
+    case 'mcp-snapshot-restore':
+      return handleMcpSnapshotRestore(req, res);
+    case 'developer-openapi':
+      return handleOpenApiSpec(req, res);
+    case 'developer-tokens':
+      if (method === 'POST') return handleDeveloperTokenCreate(req, res);
+      if (method === 'DELETE') return handleDeveloperTokenRevoke(req, res);
+      return handleDeveloperTokensList(req, res);
+    case 'developer-webhooks':
+      if (method === 'POST') return handleDeveloperWebhookCreate(req, res);
+      if (method === 'PATCH') return handleDeveloperWebhookUpdate(req, res);
+      if (method === 'DELETE') return handleDeveloperWebhookDelete(req, res);
+      return handleDeveloperWebhooksList(req, res);
+    case 'developer-webhook-test':
+      return handleDeveloperWebhookTest(req, res);
+    case 'developer-webhook-deliveries':
+      return handleDeveloperWebhookDeliveries(req, res);
+    case 'developer-notifications':
+      if (method === 'PATCH') return handleDeveloperNotificationsUpdate(req, res);
+      return handleDeveloperNotificationsGet(req, res);
+    case 'api-v1':
+      return handlePublicApiV1(req, res);
     default:
       if (typeof res.status === 'function') {
         return res.status(404).json({ error: 'not_found', message: `Unknown data route: ${action}` });

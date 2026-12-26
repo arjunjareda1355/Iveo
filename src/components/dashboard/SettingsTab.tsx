@@ -53,6 +53,38 @@ export const SettingsTab: React.FC = () => {
         </Button>
       </Card>
 
+      <Card className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="min-w-0">
+          <h2 className="text-[16px] font-semibold text-ink leading-tight">
+            AI assistants &amp; Developer API
+          </h2>
+          <p className="mt-1 text-[13px] text-muted">
+            Connect AI tools via MCP, manage permissions, review edits, restore history, and create API tokens or webhooks.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+          <Button
+            as={Link}
+            to="/developers"
+            variant="ghost"
+            size="md"
+          >
+            Docs
+          </Button>
+          <Button
+            as={Link}
+            to="/dashboard/settings/mcp"
+            variant="secondary"
+            size="md"
+            className="inline-flex items-center gap-1.5"
+          >
+            <span>Manage</span>
+            <ChevronRight size={15} className="text-muted" />
+          </Button>
+        </div>
+      </Card>
+
       <div id="integrations" className="scroll-mt-32">
         <IntegrationsCard />
       </div>

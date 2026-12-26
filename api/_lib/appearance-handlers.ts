@@ -23,6 +23,7 @@ import {
 import { resolveVerifiedRequestActor } from './clerkAuth.ts';
 import { invalidatePublicPageCache } from './db-handlers.ts';
 import { notifyProfileSeoChanged } from './seoService.ts';
+import { capturePageSnapshot, recordRevisionAndAudit } from './services/revisionsService.ts';
 import { getBackgroundsBaseDir, pruneOrphanedUserBackgrounds } from './backgroundUpload.ts';
 import { inspectAndSanitizeRasterBuffer } from './imageSanitizer.ts';
 import { isNewerTimestamp, selectFresherProfile } from './profileMerge.ts';
@@ -495,7 +496,7 @@ function validateAndMergeAppearancePatch(
     if (!rb || typeof rb !== 'object') {
       return { ok: false, status: 400, error: 'invalid_buttons', message: 'Invalid buttons object.' };
     }
-    const nextBtn: ButtonTokens = { ...next.buttons, states: { ...(next.buttons.states || {}) } };
+    const nextBtn: ButtonTokens = { ...(next.buttons || {}), states: { ...(next.buttons?.states || {}) } } as ButtonTokens;
     if (rb.shape !== undefined) {
       if (!['square', 'rounded', 'pill', 'custom'].includes(rb.shape)) {
         return { ok: false, status: 400, error: 'invalid_button_shape', message: 'Invalid button shape.' };
@@ -991,9 +992,28 @@ export async function handlePatchAppearance(req: ExpressReq, res: ExpressRes) {
   };
 
   try {
+    const beforeSnapshot = await capturePageSnapshot(actor.username).catch(() => null);
     const persisted = await persistAppearanceUpdate(actor, validated.nextAppearance, nextHistory);
     const resolved = resolveTokens(validated.nextAppearance, { isPro: actor.isPro });
     const warnings = computeAppearanceWarnings(resolved, validated.nextAppearance);
+
+    recordRevisionAndAudit({
+      actor: {
+        userId: actor.userId,
+        email: actor.email || null,
+        emailVerified: true,
+        source: 'dashboard',
+        actorId: actor.userId,
+        actorLabel: 'Dashboard',
+      },
+      username: actor.username,
+      before: beforeSnapshot,
+      summary: 'Updated appearance from dashboard',
+      action: 'appearance.update',
+      targetType: 'appearance',
+      targetId: actor.username,
+      metadata: { changedKeys: Object.keys(patch || {}) },
+    }).catch(() => {});
 
     if (validated.proFields.length > 0) {
       return res.status(402).json({

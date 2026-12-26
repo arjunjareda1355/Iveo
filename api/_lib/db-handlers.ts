@@ -31,6 +31,7 @@ import {
 } from './azureSql.ts';
 import { normalizeAnalyticsSource } from '../../src/lib/analytics/sources.ts';
 import { detectDevice } from '../../src/lib/analytics/device.ts';
+import { capturePageSnapshot, recordRevisionAndAudit } from './services/revisionsService.ts';
 import {
   saveUploadedBackgroundImage,
   resolveBackgroundFilePath,
@@ -842,6 +843,7 @@ export async function handleSaveProfile(req: ExpressReq, res: ExpressRes) {
         ? (body.status as 'active' | 'private' | 'unpublished')
         : undefined;
 
+    const beforeSnapshot = await capturePageSnapshot(username).catch(() => null);
     const saveResult = await dbSaveProfile(
       {
         userId: actorUserId,
@@ -941,6 +943,22 @@ export async function handleSaveProfile(req: ExpressReq, res: ExpressRes) {
 
     notifyProfileSeoChanged('updated', username).catch(() => {});
     invalidatePublicPageCache(username);
+    recordRevisionAndAudit({
+      actor: {
+        userId: actorUserId,
+        email: verifiedEmail,
+        emailVerified: actor.emailVerified,
+        source: 'dashboard',
+        actorId: actorUserId,
+        actorLabel: 'Dashboard',
+      },
+      username,
+      before: beforeSnapshot,
+      summary: 'Updated profile from dashboard',
+      action: 'profile.update',
+      targetType: 'profile',
+      targetId: username,
+    }).catch(() => {});
 
     return res.status(200).json({
       ok: true,
@@ -1221,6 +1239,7 @@ export async function handleSaveBlocks(req: ExpressReq, res: ExpressRes) {
   });
 
   try {
+    const beforeBlocksSnapshot = await capturePageSnapshot(username).catch(() => null);
     const prevBlocks = await dbGetBlocks(username).catch(() => []);
     const prevBannerUrls = Array.from(collectReferencedCardBannerUrls(prevBlocks));
     const savedAt = new Date().toISOString();
@@ -1243,6 +1262,23 @@ export async function handleSaveBlocks(req: ExpressReq, res: ExpressRes) {
     } catch {}
     invalidatePublicPageCache(username);
     notifyProfileSeoChanged('updated', username).catch(() => {});
+    recordRevisionAndAudit({
+      actor: {
+        userId,
+        email: primaryEmail,
+        emailVerified: actor.emailVerified,
+        source: 'dashboard',
+        actorId: userId,
+        actorLabel: 'Dashboard',
+      },
+      username,
+      before: beforeBlocksSnapshot,
+      summary: `Saved ${sanitizedBlocks.length} blocks from dashboard`,
+      action: 'blocks.save',
+      targetType: 'block',
+      targetId: username,
+      metadata: { count: sanitizedBlocks.length },
+    }).catch(() => {});
 
     const protectedSet = new Set(await dbGetProtectedLinkIds(username).catch(() => []));
     const authoritativeBlocks = sanitizedBlocks.map((b: any) =>
