@@ -154,12 +154,14 @@ describe('W1 + W2: Firestore sanitization, error propagation & appearance sync',
   });
 
   it('propagates Firestore write failures as HTTP 502 instead of fake 200 ok across profile, blocks, and appearance', async () => {
+    const syncFailHeaders = { 'x-user-id': 'user_syncfail', 'x-user-email': 'syncfail@example.com' };
     // Allow initial claim with no-op firebase write hook
     setFirebaseWriteHookForTests(async () => {});
     {
       const { res, result } = mockRes();
       await handleClaimUsername(
         mockReq({
+          headers: syncFailHeaders,
           body: { username: 'syncfailtest', userId: 'user_syncfail', primaryEmail: 'syncfail@example.com' },
         }),
         res
@@ -176,6 +178,7 @@ describe('W1 + W2: Firestore sanitization, error propagation & appearance sync',
       const { res, result } = mockRes();
       await handleSaveProfile(
         mockReq({
+          headers: syncFailHeaders,
           body: {
             username: 'syncfailtest',
             userId: 'user_syncfail',
@@ -194,6 +197,7 @@ describe('W1 + W2: Firestore sanitization, error propagation & appearance sync',
       const { res, result } = mockRes();
       await handleSaveBlocks(
         mockReq({
+          headers: syncFailHeaders,
           body: {
             username: 'syncfailtest',
             userId: 'user_syncfail',
@@ -212,6 +216,7 @@ describe('W1 + W2: Firestore sanitization, error propagation & appearance sync',
       await handlePatchAppearance(
         mockReq({
           method: 'PATCH',
+          headers: syncFailHeaders,
           body: {
             username: 'syncfailtest',
             userId: 'user_syncfail',
@@ -227,6 +232,7 @@ describe('W1 + W2: Firestore sanitization, error propagation & appearance sync',
   });
 
   it('completes roundtrip save for profile, blocks (without deleted resurrection), themes CRUD, and Surprise rate limits', async () => {
+    const rtHeaders = { 'x-user-id': 'user_rt_1', 'x-user-email': 'rt@example.com' };
     setFirebaseWriteHookForTests(async () => {});
 
     // 1. Claim user
@@ -234,6 +240,7 @@ describe('W1 + W2: Firestore sanitization, error propagation & appearance sync',
       const { res, result } = mockRes();
       await handleClaimUsername(
         mockReq({
+          headers: rtHeaders,
           body: { username: 'roundtripcreator', userId: 'user_rt_1', primaryEmail: 'rt@example.com' },
         }),
         res
@@ -246,6 +253,7 @@ describe('W1 + W2: Firestore sanitization, error propagation & appearance sync',
       const { res, result } = mockRes();
       await handleSaveBlocks(
         mockReq({
+          headers: rtHeaders,
           body: {
             username: 'roundtripcreator',
             userId: 'user_rt_1',
@@ -264,6 +272,7 @@ describe('W1 + W2: Firestore sanitization, error propagation & appearance sync',
       const { res, result } = mockRes();
       await handleSaveBlocks(
         mockReq({
+          headers: rtHeaders,
           body: {
             username: 'roundtripcreator',
             userId: 'user_rt_1',
@@ -291,6 +300,7 @@ describe('W1 + W2: Firestore sanitization, error propagation & appearance sync',
       await handlePatchAppearance(
         mockReq({
           method: 'PATCH',
+          headers: rtHeaders,
           body: {
             username: 'roundtripcreator',
             userId: 'user_rt_1',
@@ -308,6 +318,7 @@ describe('W1 + W2: Firestore sanitization, error propagation & appearance sync',
       const { res, result } = mockRes();
       await handleCreateTheme(
         mockReq({
+          headers: rtHeaders,
           body: { username: 'roundtripcreator', userId: 'user_rt_1', name: 'Saved Night' },
         }),
         res
@@ -322,6 +333,7 @@ describe('W1 + W2: Firestore sanitization, error propagation & appearance sync',
       await handlePatchAppearance(
         mockReq({
           method: 'PATCH',
+          headers: rtHeaders,
           body: {
             username: 'roundtripcreator',
             userId: 'user_rt_1',
@@ -339,6 +351,7 @@ describe('W1 + W2: Firestore sanitization, error propagation & appearance sync',
       await handleRenameTheme(
         mockReq({
           method: 'PATCH',
+          headers: rtHeaders,
           params: { id: createdThemeId },
           body: { username: 'roundtripcreator', userId: 'user_rt_1', name: 'Renamed Night' },
         }),
@@ -353,6 +366,7 @@ describe('W1 + W2: Firestore sanitization, error propagation & appearance sync',
       await handleDeleteTheme(
         mockReq({
           method: 'DELETE',
+          headers: rtHeaders,
           params: { id: createdThemeId },
           body: { username: 'roundtripcreator', userId: 'user_rt_1' },
         }),
@@ -367,6 +381,7 @@ describe('W1 + W2: Firestore sanitization, error propagation & appearance sync',
       await handleGetAppearance(
         mockReq({
           method: 'GET',
+          headers: rtHeaders,
           query: { username: 'roundtripcreator', userId: 'user_rt_1' },
         }),
         checkRes.res
@@ -380,6 +395,7 @@ describe('W1 + W2: Firestore sanitization, error propagation & appearance sync',
       const create2 = mockRes();
       await handleCreateTheme(
         mockReq({
+          headers: rtHeaders,
           body: { username: 'roundtripcreator', userId: 'user_rt_1', name: 'Dawn Mist Preset' },
         }),
         create2.res
@@ -388,6 +404,7 @@ describe('W1 + W2: Firestore sanitization, error propagation & appearance sync',
       const applyRes = mockRes();
       await handleApplyTheme(
         mockReq({
+          headers: rtHeaders,
           params: { id: t2Id },
           body: { username: 'roundtripcreator', userId: 'user_rt_1' },
         }),
@@ -402,6 +419,7 @@ describe('W1 + W2: Firestore sanitization, error propagation & appearance sync',
       const sRes = mockRes();
       await handleSurpriseAppearance(
         mockReq({
+          headers: rtHeaders,
           body: {
             username: 'roundtripcreator',
             userId: 'user_rt_1',
@@ -418,6 +436,7 @@ describe('W1 + W2: Firestore sanitization, error propagation & appearance sync',
       await handleGetAppearance(
         mockReq({
           method: 'GET',
+          headers: rtHeaders,
           query: { username: 'roundtripcreator', userId: 'user_rt_1' },
         }),
         getApp.res
@@ -432,6 +451,7 @@ describe('W1 + W2: Firestore sanitization, error propagation & appearance sync',
       const r = mockRes();
       await handleSurpriseAppearance(
         mockReq({
+          headers: rtHeaders,
           body: { username: 'roundtripcreator', userId: 'user_rt_1' },
         }),
         r.res

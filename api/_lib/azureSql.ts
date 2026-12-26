@@ -687,24 +687,19 @@ function listAllUserRecords(): Array<{ username: string; record: UserRecord }> {
 export async function dbVerifyOwnership(
   username: string,
   userId?: string | null,
-  primaryEmail?: string | null
+  verifiedAdminEmail?: string | null
 ): Promise<boolean> {
   const cleanUsername = username.toLowerCase().trim();
   const profile = await dbGetProfile(cleanUsername);
   if (!profile) return true; // not yet created
 
-  if (!userId) return false;
-  if (profile.userId === userId) return true;
+  if (!userId || !String(userId).trim()) return false;
+  if (profile.userId && profile.userId !== 'owner' && profile.userId === userId) {
+    return true;
+  }
 
-  // Check admin / @iveo.site emails list
-  if (isPrivilegedEmailServer(primaryEmail)) {
-    return true;
-  }
-  if (profile.primaryEmail && primaryEmail && profile.primaryEmail.toLowerCase().trim() === primaryEmail.toLowerCase().trim()) {
-    return true;
-  }
-  if (profile.userId === 'owner') {
-    // Unassigned legacy owner record - allow binding
+  // Only allow override for server-verified admin emails (never arbitrary email matching)
+  if (verifiedAdminEmail && isPrivilegedEmailServer(verifiedAdminEmail)) {
     return true;
   }
 
@@ -1362,8 +1357,9 @@ export async function dbSaveProfile(profile: {
   purgeAt?: string | null;
   blocksUpdatedAt?: string | null;
   updatedAt?: string;
-}): Promise<{ ok: boolean; error?: string; updatedAt?: string; profile?: any }> {
+}, options?: { allowPrivilegedFields?: boolean }): Promise<{ ok: boolean; error?: string; updatedAt?: string; profile?: any }> {
   const cleanUsername = profile.username.replace(/^@+/, '').toLowerCase().trim();
+  const allowPrivilegedFields = Boolean(options?.allowPrivilegedFields);
 
   // Ownership verification check
   const isAuthorized = await dbVerifyOwnership(cleanUsername, profile.userId, profile.primaryEmail);
@@ -1376,7 +1372,8 @@ export async function dbSaveProfile(profile: {
   const merged = mergeProfileForSave(
     existingProf,
     { ...profile, username: cleanUsername },
-    isPrivilegedEmailServer(profile.primaryEmail ?? existingProf?.primaryEmail)
+    isPrivilegedEmailServer(allowPrivilegedFields ? (profile.primaryEmail ?? existingProf?.primaryEmail) : existingProf?.primaryEmail),
+    { allowPrivilegedFields }
   );
 
   const socialsPayload = {

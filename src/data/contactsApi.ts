@@ -1,4 +1,5 @@
 import { Contact } from './types';
+import { buildAuthHeaders } from '../lib/clerkTokenBridge';
 
 const rawSupabaseUrl = ((typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) || '').trim().replace(/\/+$/, '');
 const anonKey = ((typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_ANON_KEY) || '').trim();
@@ -59,7 +60,8 @@ export async function listContacts(
         page: String(page),
         pageSize: String(pageSize),
       });
-      const res = await fetch(`/api/contacts?${qs.toString()}`);
+      const headers = await buildAuthHeaders(token ? { Authorization: `Bearer ${token}` } : {});
+      const res = await fetch(`/api/contacts?${qs.toString()}`, { headers });
       if (res.ok) {
         const data = await res.json();
         if (data && Array.isArray(data.rows)) {
@@ -144,7 +146,8 @@ export async function deleteContact(
   try {
     const qs = new URLSearchParams({ id });
     if (cleanUser) qs.set('username', cleanUser);
-    await fetch(`/api/contacts?${qs.toString()}`, { method: 'DELETE' });
+    const headers = await buildAuthHeaders(token ? { Authorization: `Bearer ${token}` } : {});
+    await fetch(`/api/contacts?${qs.toString()}`, { method: 'DELETE', headers });
   } catch {}
 
   if (!rawSupabaseUrl) {
@@ -174,7 +177,8 @@ export async function deleteAllContacts(
   try {
     const qs = new URLSearchParams({ all: 'true' });
     if (cleanUser) qs.set('username', cleanUser);
-    await fetch(`/api/contacts?${qs.toString()}`, { method: 'DELETE' });
+    const headers = await buildAuthHeaders(token ? { Authorization: `Bearer ${token}` } : {});
+    await fetch(`/api/contacts?${qs.toString()}`, { method: 'DELETE', headers });
   } catch {}
 
   if (!rawSupabaseUrl) {
@@ -207,7 +211,8 @@ export async function fetchContactsForExport(
         page: '1',
         pageSize: '20000',
       });
-      const res = await fetch(`/api/contacts?${qs.toString()}`);
+      const headers = await buildAuthHeaders(token ? { Authorization: `Bearer ${token}` } : {});
+      const res = await fetch(`/api/contacts?${qs.toString()}`, { headers });
       if (res.ok) {
         const data = await res.json();
         if (data && Array.isArray(data.rows)) {

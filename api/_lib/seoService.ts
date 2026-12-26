@@ -773,7 +773,16 @@ export function buildLegalSsrHtml(
 export async function buildProfileSeoPayload(
   requestOrigin: string,
   page: PublicPageServerData
-): Promise<{ headTags: string; ssrBodyHtml: string; decision: IndexabilityDecision }> {
+): Promise<{
+  headTags: string;
+  ssrBodyHtml: string;
+  decision: IndexabilityDecision;
+  stats?: {
+    activeBlockCount: number;
+    publicLinkCount: number;
+    socialCount: number;
+  };
+}> {
   const canonicalOrigin = getCanonicalSiteOrigin();
   const canonical = pageAddress(canonicalOrigin, page.username);
   const pageVersion = await version(page);
@@ -1075,7 +1084,16 @@ export async function buildProfileSeoPayload(
     <footer><a href="${escapeHtml(canonicalOrigin)}/">Create your own Iveo page</a> · <a href="${escapeHtml(canonicalOrigin)}/discover">Discover creators</a></footer>
   </main>`;
 
-  return { headTags, ssrBodyHtml, decision };
+  return {
+    headTags,
+    ssrBodyHtml,
+    decision,
+    stats: {
+      activeBlockCount: activePublicBlocks.length,
+      publicLinkCount: publicLinks.length,
+      socialCount: verifiedSocialUrls.length,
+    },
+  };
 }
 
 export async function buildDiscoverSsrData(
@@ -1482,6 +1500,10 @@ export async function validateProfileSeo(origin: string, username: string) {
   }
 
   const pageVersion = await version(page);
+  const bioTrimmed = (page.bio || '').trim();
+  const hasCustomTitle = Boolean(page.customSeoTitle && page.customSeoTitle.trim());
+  const hasCustomDescription = Boolean(page.customSeoDescription && page.customSeoDescription.trim());
+  const stats = payload.stats || { activeBlockCount: 0, publicLinkCount: 0, socialCount: 0 };
 
   return {
     username: page.username,
@@ -1498,13 +1520,31 @@ export async function validateProfileSeo(origin: string, username: string) {
     title,
     description,
     ogImage: ogImageAddress(origin, page.username, pageVersion),
+    checks: {
+      bioLength: bioTrimmed.length,
+      hasAvatar: Boolean(page.avatarUrl),
+      hasCustomTitle,
+      hasCustomDescription,
+      titleLength: title.length,
+      descriptionLength: description.length,
+      activeBlockCount: stats.activeBlockCount,
+      publicLinkCount: stats.publicLinkCount,
+      socialCount: stats.socialCount,
+      sitemapIncluded: Boolean(payload.decision.indexable),
+      updatedAt: page.updatedAt || null,
+    },
     issues,
   };
 }
 
 export async function getSeoHealthReport(
   origin: string,
-  options?: { q?: string; page?: number; pageSize?: number }
+  options?: {
+    q?: string;
+    filter?: 'all' | 'indexable' | 'excluded' | 'missing_bio' | 'missing_avatar' | 'custom_seo';
+    page?: number;
+    pageSize?: number;
+  }
 ) {
   const allProfiles = await getAllUnifiedProfiles();
   await generateSitemapXml(origin);
@@ -1513,6 +1553,7 @@ export async function getSeoHealthReport(
   let nonIndexableCount = 0;
   let missingBioCount = 0;
   let missingAvatarCount = 0;
+  let customSeoCount = 0;
   const issues: ProfileSeoIssue[] = [];
   const profileSummaries: Array<{
     username: string;
@@ -1536,6 +1577,7 @@ export async function getSeoHealthReport(
 
     const hasBio = Boolean(prof.bio && prof.bio.trim().length >= 15);
     const hasAvatar = Boolean(prof.avatarUrl);
+    const hasCustomSeo = Boolean(prof.customSeoTitle || prof.customSeoDescription);
     if (!hasBio) {
       missingBioCount += 1;
       if (decision.indexable) {
@@ -1543,12 +1585,15 @@ export async function getSeoHealthReport(
           username: prof.username,
           severity: 'warning',
           code: 'missing_bio',
-          message: 'Public profile is missing a bio (recommended 50–150 characters for rich search snippets).',
+          message: 'Public profile is missing a bio (recommended 50–150 characters for search snippets).',
         });
       }
     }
     if (!hasAvatar) {
       missingAvatarCount += 1;
+    }
+    if (hasCustomSeo) {
+      customSeoCount += 1;
     }
     if (!decision.indexable) {
       issues.push({
@@ -1567,20 +1612,42 @@ export async function getSeoHealthReport(
       reason: decision.reason,
       hasBio,
       hasAvatar,
-      customSeo: Boolean(prof.customSeoTitle || prof.customSeoDescription),
+      customSeo: hasCustomSeo,
       updatedAt: prof.updatedAt,
     });
   }
 
+  const allowedFilters = new Set([
+    'all',
+    'indexable',
+    'excluded',
+    'missing_bio',
+    'missing_avatar',
+    'custom_seo',
+  ]);
+  const rawFilter = String(options?.filter || 'all').toLowerCase().trim();
+  const activeFilter = allowedFilters.has(rawFilter)
+    ? (rawFilter as 'all' | 'indexable' | 'excluded' | 'missing_bio' | 'missing_avatar' | 'custom_seo')
+    : 'all';
+
+  const byFilter = profileSummaries.filter((p) => {
+    if (activeFilter === 'indexable') return p.indexable;
+    if (activeFilter === 'excluded') return !p.indexable;
+    if (activeFilter === 'missing_bio') return !p.hasBio;
+    if (activeFilter === 'missing_avatar') return !p.hasAvatar;
+    if (activeFilter === 'custom_seo') return p.customSeo;
+    return true;
+  });
+
   const q = String(options?.q || '').toLowerCase().trim();
   const filtered = q
-    ? profileSummaries.filter(
+    ? byFilter.filter(
         (p) =>
           p.username.includes(q) ||
           (p.displayName || '').toLowerCase().includes(q) ||
           (p.reason || '').toLowerCase().includes(q)
       )
-    : profileSummaries;
+    : byFilter;
 
   const pageSize = Math.max(1, Math.min(options?.pageSize ?? 25, 100));
   const totalFiltered = filtered.length;
@@ -1589,19 +1656,26 @@ export async function getSeoHealthReport(
   const start = (safePage - 1) * pageSize;
 
   const searchEngines = await getSearchEngineStatusAsync();
+  const canonicalDomain = getCanonicalSiteOrigin();
+
+  const allSitePages = Object.values(SITE_SEO_PAGES).map((p) => ({
+    slug: p.slug,
+    path: p.path,
+    canonicalUrl: `${canonicalDomain}${p.path === '/' ? '/' : p.path}`,
+    title: p.title,
+    description: p.description,
+    robots: p.robots,
+    sitemapPriority: p.sitemapPriority || null,
+    sitemapChangefreq: p.sitemapChangefreq || null,
+    keywords: p.keywords,
+  }));
 
   return {
     generatedAt: new Date().toISOString(),
-    canonicalDomain: getCanonicalSiteOrigin(),
+    canonicalDomain,
     siteSeo: {
-      indexablePages: Object.values(SITE_SEO_PAGES)
-        .filter((p) => p.robots === 'index, follow')
-        .map((p) => ({
-          slug: p.slug,
-          path: p.path,
-          title: p.title,
-          keywords: p.keywords,
-        })),
+      indexablePages: allSitePages.filter((p) => p.robots === 'index, follow'),
+      allPages: allSitePages,
       structuredDataTypes: [
         'Organization',
         'WebSite',
@@ -1621,9 +1695,10 @@ export async function getSeoHealthReport(
       nonIndexableProfiles: nonIndexableCount,
       missingBioCount,
       missingAvatarCount,
+      customSeoCount,
     },
     sitemap: {
-      url: `${getCanonicalSiteOrigin()}/sitemap.xml`,
+      url: `${canonicalDomain}/sitemap.xml`,
       totalUrls: sitemapState.totalUrls,
       pages: sitemapState.sitemapPages,
       lastGeneratedAt: sitemapState.lastGeneratedAt,
@@ -1639,6 +1714,7 @@ export async function getSeoHealthReport(
       total: totalFiltered,
       totalPages,
       query: q,
+      filter: activeFilter,
     },
   };
 }

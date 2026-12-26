@@ -219,6 +219,7 @@ describe('Account Lifecycle (3-Day Grace, Re-Login, Permanent Purge), Orphan Pru
     const meRes = createMockRes();
     await handleGetMe(
       makeReq({
+        headers: { 'x-user-id': uid, 'x-user-email': email },
         query: { userId: uid, email },
       }),
       meRes
@@ -280,6 +281,7 @@ describe('Account Lifecycle (3-Day Grace, Re-Login, Permanent Purge), Orphan Pru
     const meExpiredRes = createMockRes();
     await handleGetMe(
       makeReq({
+        headers: { 'x-user-id': uid, 'x-user-email': email },
         query: { userId: uid, email },
       }),
       meExpiredRes
@@ -449,15 +451,16 @@ describe('Account Lifecycle (3-Day Grace, Re-Login, Permanent Purge), Orphan Pru
     // HTTP admin handler GET must not expose private key and must forbid non-admin users
     const forbiddenRes = createMockRes();
     await handleSeoAdminGetGscConfig(
-      makeReq({ headers: { 'x-user-email': 'random@example.com' } }),
+      makeReq({ headers: { 'x-user-id': 'non-admin-1', 'x-user-email': 'random@example.com' } }),
       forbiddenRes
     );
     assert.equal(forbiddenRes.state.statusCode, 403);
 
     const adminEmail = 'support@iveo.site';
+    const adminHeaders = { 'x-user-id': 'admin-gsc-1', 'x-user-email': adminEmail };
     const okGetRes = createMockRes();
     await handleSeoAdminGetGscConfig(
-      makeReq({ query: { adminEmail }, headers: { 'x-user-email': adminEmail } }),
+      makeReq({ query: { adminEmail }, headers: adminHeaders }),
       okGetRes
     );
     assert.equal(okGetRes.state.statusCode, 200);
@@ -469,7 +472,7 @@ describe('Account Lifecycle (3-Day Grace, Re-Login, Permanent Purge), Orphan Pru
     await handleSeoAdminSaveGscConfig(
       makeReq({
         query: { adminEmail },
-        headers: { 'x-user-email': adminEmail },
+        headers: adminHeaders,
         body: {
           rawJson: rawJsonWithLiteralNewlines,
           propertyUrl: 'sc-domain:iveo.site',
@@ -485,7 +488,7 @@ describe('Account Lifecycle (3-Day Grace, Re-Login, Permanent Purge), Orphan Pru
     // Delete via HTTP clears runtime config
     const okDelRes = createMockRes();
     await handleSeoAdminDeleteGscConfig(
-      makeReq({ query: { adminEmail }, headers: { 'x-user-email': adminEmail } }),
+      makeReq({ query: { adminEmail }, headers: adminHeaders }),
       okDelRes
     );
     assert.equal(okDelRes.state.statusCode, 200);

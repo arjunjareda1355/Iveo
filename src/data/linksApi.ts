@@ -341,13 +341,14 @@ export async function listMyBlocks(
 
   // 1. Query server database first (Azure SQL / Server store / Firebase fallback)
   try {
+    const headers = await buildAuthHeaders({
+      ...(auth?.ownerUserId ? { 'x-user-id': auth.ownerUserId } : {}),
+      ...(auth?.primaryEmail ? { 'x-user-email': auth.primaryEmail } : {}),
+    });
     const res = await apiFetch(`/api/blocks?username=${encodeURIComponent(cleanId)}&_t=${Date.now()}`, {
       cache: 'no-store',
       silent: true,
-      headers: {
-        ...(auth?.ownerUserId ? { 'x-user-id': auth.ownerUserId } : {}),
-        ...(auth?.primaryEmail ? { 'x-user-email': auth.primaryEmail } : {}),
-      },
+      headers,
     });
     if (res.ok) {
       const data = await res.json();

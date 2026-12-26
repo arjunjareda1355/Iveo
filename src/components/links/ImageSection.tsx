@@ -3,6 +3,7 @@ import { ImagePlus, Loader2 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { compressImageFile } from '../../lib/imageCompressor';
 import { removeLinkImage } from '../../data/storageApi';
+import { buildAuthHeaders } from '../../lib/clerkTokenBridge';
 
 interface ImageSectionProps {
   userId: string;
@@ -47,9 +48,13 @@ export const ImageSection: React.FC<ImageSectionProps> = ({
 
       // 2. Upload to server for fast cached delivery
       try {
+        const headers = await buildAuthHeaders({
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        });
         const res = await fetch('/api/avatar', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({
             username: userId,
             blockId: blockId || `blk_${Date.now()}`,

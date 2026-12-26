@@ -9,6 +9,7 @@ import {
   DefaultAvatar,
 } from '../../lib/defaultAvatars';
 import { compressImageFile } from '../../lib/imageCompressor';
+import { buildAuthHeaders } from '../../lib/clerkTokenBridge';
 
 interface AvatarSelectorProps {
   currentAvatarUrl?: string | null;
@@ -126,13 +127,14 @@ export const AvatarSelector: React.FC<AvatarSelectorProps> = ({
       let uploadedUrl = dataUrl;
 
       try {
+        const headers = await buildAuthHeaders({
+          'Content-Type': 'application/json',
+          ...(userId ? { 'x-user-id': userId } : {}),
+          ...(primaryEmail ? { 'x-user-email': primaryEmail } : {}),
+        });
         const upRes = await fetch('/api/avatar', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-user-id': userId || '',
-            'x-user-email': primaryEmail || '',
-          },
+          headers,
           body: JSON.stringify({
             username: u,
             dataUrl,

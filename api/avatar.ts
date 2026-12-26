@@ -1,6 +1,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { dbGetProfile, dbVerifyOwnership, dbSaveProfile } from './_lib/azureSql.ts';
+import { resolveVerifiedWebRequestActor } from './_lib/clerkAuth.ts';
 
 export const dynamic = 'force-dynamic';
 
@@ -8,6 +9,14 @@ const AVATAR_DIR = path.resolve(process.cwd(), 'data', 'avatars');
 
 export async function POST(request: Request): Promise<Response> {
   try {
+    const actor = await resolveVerifiedWebRequestActor(request);
+    if (!actor.authenticated || !actor.userId) {
+      return Response.json(
+        { error: actor.error || 'unauthorized', message: 'Authentication required to upload images.' },
+        { status: 401 }
+      );
+    }
+
     let body: any = {};
     try {
       body = await request.json();
@@ -15,12 +24,10 @@ export async function POST(request: Request): Promise<Response> {
       body = {};
     }
 
-    const username = (body.username || '').toLowerCase().trim();
+    const username = String(body.username || '').replace(/^@+/, '').toLowerCase().trim();
     const dataUrl = body.dataUrl as string;
-    const userId = (body.userId || request.headers.get('x-user-id') || '').trim();
-    const primaryEmail = (body.primaryEmail || request.headers.get('x-user-email') || '').toLowerCase().trim() || null;
-
-    const blockId = (body.blockId || '').trim();
+    const verifiedEmail = actor.emailVerified ? actor.email : null;
+    const blockId = String(body.blockId || '').trim();
 
     if (!username) {
       return Response.json({ error: 'missing_username' }, { status: 400 });
@@ -32,7 +39,7 @@ export async function POST(request: Request): Promise<Response> {
 
     const existing = await dbGetProfile(username);
     if (existing) {
-      const authorized = await dbVerifyOwnership(username, userId || existing.userId, primaryEmail || existing.primaryEmail);
+      const authorized = await dbVerifyOwnership(username, actor.userId, verifiedEmail);
       if (!authorized) {
         return Response.json(
           { error: 'unauthorized', message: 'You are not authorized to update images for this page.' },
@@ -62,23 +69,26 @@ export async function POST(request: Request): Promise<Response> {
 
     // Only update profile's avatarUrl if this was a profile avatar upload, not a link thumbnail
     if (!safeBlockId) {
-      await dbSaveProfile({
-        userId: userId || existing?.userId || 'owner',
-        username,
-        displayName: existing?.displayName || username,
-        bio: existing?.bio || '',
-        avatarUrl,
-        avatarType: 'uploaded',
-        avatarId: null,
-        vibeId: existing?.vibeId || 'clean',
-        buttonShape: existing?.buttonShape || 'rounded',
-        socials: existing?.socials || {},
-        socialsPosition: existing?.socialsPosition || 'top',
-        primaryEmail: primaryEmail || existing?.primaryEmail || null,
-        plan: existing?.plan || 'free',
-        hideFooter: existing?.hideFooter,
-        hideFromSearch: existing?.hideFromSearch,
-      });
+      await dbSaveProfile(
+        {
+          userId: existing?.userId || actor.userId,
+          username,
+          displayName: existing?.displayName || username,
+          bio: existing?.bio || '',
+          avatarUrl,
+          avatarType: 'uploaded',
+          avatarId: null,
+          vibeId: existing?.vibeId || 'clean',
+          buttonShape: existing?.buttonShape || 'rounded',
+          socials: existing?.socials || {},
+          socialsPosition: existing?.socialsPosition || 'top',
+          primaryEmail: existing?.primaryEmail ?? verifiedEmail ?? null,
+          plan: existing?.plan || 'free',
+          hideFooter: existing?.hideFooter,
+          hideFromSearch: existing?.hideFromSearch,
+        },
+        { allowPrivilegedFields: false }
+      );
     }
 
     return Response.json({ ok: true, avatarUrl, avatarType: 'uploaded', avatarId: null }, { status: 200 });

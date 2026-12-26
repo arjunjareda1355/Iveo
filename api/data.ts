@@ -48,6 +48,7 @@ import {
   handleSeoAdminRegenerate,
   handleSeoAdminValidate,
   handleSeoAdminInspect,
+  handleSeoAdminSubmit,
   handleSeoAdminModerateBackground,
   handleSeoAdminBingStats,
   handleSeoAdminGetGscConfig,
@@ -228,6 +229,8 @@ async function dispatchNode(action: string, req: any, res: any) {
       return handleSeoAdminValidate(req, res);
     case 'seo-inspect':
       return handleSeoAdminInspect(req, res);
+    case 'seo-admin-submit':
+      return handleSeoAdminSubmit(req, res);
     case 'seo-moderate-background':
       return handleSeoAdminModerateBackground(req, res);
     case 'seo-bing-stats':

@@ -7,6 +7,7 @@ import {
   normalizeUsername,
   validateUsername as validateUsernameRule,
 } from './username-rules.ts';
+import { buildAuthHeaders } from './clerkTokenBridge.ts';
 
 export {
   USERNAME_MIN,
@@ -84,13 +85,15 @@ export async function checkUsernameAvailability(
   const emailParam = email ? `&email=${encodeURIComponent(email)}` : '';
 
   try {
+    const headers = await buildAuthHeaders({
+      'Accept': 'application/json',
+      ...(requestingUserId ? { 'x-user-id': requestingUserId } : {}),
+      ...(email ? { 'x-user-email': email } : {}),
+    });
     const res = await fetch(`/api/check-username?u=${encodeURIComponent(clean)}${userParam}${emailParam}`, {
       method: 'GET',
       cache: 'no-store',
-      headers: {
-        'Accept': 'application/json',
-        ...(email ? { 'x-user-email': email } : {}),
-      },
+      headers,
       signal: AbortSignal.timeout(4000),
     });
 

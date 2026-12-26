@@ -8,6 +8,7 @@ import {
   dbGetProfileByUserId,
   dbVerifyOwnership,
 } from './azureSql.ts';
+import { resolveVerifiedRequestActor } from './clerkAuth.ts';
 import { inspectAndSanitizeRasterBuffer } from './imageSanitizer.ts';
 import {
   BANNER_ERROR_MESSAGES,
@@ -273,31 +274,8 @@ async function resolveCardBannerActor(req: ExpressReq): Promise<
   | { ok: true; userId: string; email: string | null; username: string }
   | { ok: false; status: number; error: string; message: string }
 > {
-  const userId = String(
-    req.headers['x-user-id'] ||
-      req.headers['x-iveo-user-id'] ||
-      req.query?.userId ||
-      req.body?.userId ||
-      ''
-  ).trim();
-  const email =
-    String(
-      req.headers['x-user-email'] ||
-        req.headers['x-iveo-email'] ||
-        req.query?.email ||
-        req.body?.primaryEmail ||
-        ''
-    )
-      .toLowerCase()
-      .trim() || null;
-  const requestedUsername = String(
-    req.query?.username || req.body?.username || req.headers['x-iveo-username'] || ''
-  )
-    .replace(/^@+/, '')
-    .toLowerCase()
-    .trim();
-
-  if (!userId && !email) {
+  const actor = await resolveVerifiedRequestActor(req);
+  if (!actor.authenticated || !actor.userId) {
     return {
       ok: false,
       status: 401,
@@ -305,6 +283,15 @@ async function resolveCardBannerActor(req: ExpressReq): Promise<
       message: 'Authentication required to manage card banners.',
     };
   }
+
+  const userId = actor.userId;
+  const email = actor.emailVerified ? actor.email : null;
+  const requestedUsername = String(
+    req.query?.username || req.body?.username || req.headers['x-iveo-username'] || ''
+  )
+    .replace(/^@+/, '')
+    .toLowerCase()
+    .trim();
 
   let profile: any = null;
   if (requestedUsername) {
@@ -317,7 +304,7 @@ async function resolveCardBannerActor(req: ExpressReq): Promise<
         message: 'Profile not found.',
       };
     }
-    const authorized = await dbVerifyOwnership(requestedUsername, userId || '', email);
+    const authorized = await dbVerifyOwnership(requestedUsername, userId, email);
     if (!authorized) {
       return {
         ok: false,
@@ -341,7 +328,7 @@ async function resolveCardBannerActor(req: ExpressReq): Promise<
   const cleanUsername = String(profile.username).replace(/^@+/, '').toLowerCase().trim();
   return {
     ok: true,
-    userId: userId || String(profile.userId || cleanUsername),
+    userId,
     email: email || profile.primaryEmail || null,
     username: cleanUsername,
   };

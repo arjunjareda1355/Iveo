@@ -4,6 +4,7 @@ import { useUser, useClerk } from '@clerk/react';
 import { useAccountDeletion } from '../../components/account/AccountDeletionProvider';
 import { SUPPORT_EMAIL } from '../../lib/site';
 import { copy } from '../../content/copy';
+import { buildAuthHeaders } from '../../lib/clerkTokenBridge';
 
 export interface DeleteAccountState {
   isDeleting: boolean;
@@ -53,9 +54,10 @@ export function useDeleteAccount(): DeleteAccountState {
     if (!user) {
       try {
         const u = confirmedClean || 'owner';
+        const headers = await buildAuthHeaders({ 'Content-Type': 'application/json' });
         const res = await fetch('/api/account/delete', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({ username: u, userId: u }),
         });
         if (!res.ok) {
@@ -103,13 +105,14 @@ export function useDeleteAccount(): DeleteAccountState {
     // 1. Soft-delete on backend (3-day grace period, page immediately offline, username locked for 3 days).
     // Do NOT delete Clerk auth user or media immediately so re-login within 3 days restores everything cleanly.
     try {
+      const headers = await buildAuthHeaders({
+        'Content-Type': 'application/json',
+        'x-user-id': userId,
+        ...(emailClean ? { 'x-user-email': emailClean } : {}),
+      });
       const res = await fetch('/api/account/delete', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-user-id': userId,
-          ...(emailClean ? { 'x-user-email': emailClean } : {}),
-        },
+        headers,
         body: JSON.stringify({
           username: currentUsername || userId,
           userId,

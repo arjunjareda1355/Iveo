@@ -2,14 +2,15 @@ import { validateUsernameServer, isPrivilegedEmailServer } from './_lib/username
 import { adminClient } from './_lib/supabase.ts';
 import { dbGetProfile } from './_lib/azureSql.ts';
 import { firebaseIsUsernameClaimed } from './_lib/firebaseServer.ts';
+import { resolveVerifiedWebRequestActor } from './_lib/clerkAuth.ts';
 
 export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const raw = url.searchParams.get('u') || url.searchParams.get('username') || '';
-  const requestingUserId = (url.searchParams.get('userId') || request.headers.get('x-user-id') || '').trim();
-  const requestingEmail = (url.searchParams.get('email') || request.headers.get('x-user-email') || '').trim().toLowerCase();
+  const actor = await resolveVerifiedWebRequestActor(request);
+  const requestingUserId = actor.authenticated && actor.userId ? actor.userId : '';
   const clean = raw.trim().replace(/^@+/, '').toLowerCase();
-  const allowReserved = isPrivilegedEmailServer(requestingEmail);
+  const allowReserved = actor.emailVerified && isPrivilegedEmailServer(actor.email);
 
   const validation = validateUsernameServer(clean, { allowReserved });
   if (!validation.ok) {
@@ -142,11 +143,7 @@ export async function POST(request: Request): Promise<Response> {
     body = await request.json();
   } catch {}
   const u = body.u || body.username || '';
-  const userId = body.userId || '';
-  const email = body.email || body.primaryEmail || '';
   const url = new URL(request.url);
   url.searchParams.set('u', u);
-  if (userId) url.searchParams.set('userId', userId);
-  if (email) url.searchParams.set('email', email);
   return GET(new Request(url.toString(), { method: 'GET', headers: request.headers }));
 }

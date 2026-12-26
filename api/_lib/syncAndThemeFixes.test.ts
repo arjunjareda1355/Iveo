@@ -99,27 +99,33 @@ describe('Sync, Owner SEO/Billing, and Theme Save/Apply Fixes', () => {
       }));
     }
 
-    await dbSaveProfile({
-      userId: 'user-sync-1',
-      username: 'synccreator',
-      primaryEmail: 'sync@example.com',
-      displayName: 'Sync Creator',
-      bio: 'Original bio text',
-      socials: { instagram: 'https://instagram.com/synccreator' },
-      vibeId: 'clean',
-      plan: 'pro',
-    });
+    await dbSaveProfile(
+      {
+        userId: 'user-sync-1',
+        username: 'synccreator',
+        primaryEmail: 'sync@example.com',
+        displayName: 'Sync Creator',
+        bio: 'Original bio text',
+        socials: { instagram: 'https://instagram.com/synccreator' },
+        vibeId: 'clean',
+        plan: 'pro',
+      },
+      { allowPrivilegedFields: true }
+    );
 
-    await dbSaveProfile({
-      userId: 'user-bill-1',
-      username: 'billingcreator',
-      primaryEmail: 'billing@example.com',
-      displayName: 'Billing Creator',
-      bio: 'Billing test creator',
-      vibeId: 'clean',
-      plan: 'free',
-      createdAt: '2027-02-01T00:00:00.000Z',
-    });
+    await dbSaveProfile(
+      {
+        userId: 'user-bill-1',
+        username: 'billingcreator',
+        primaryEmail: 'billing@example.com',
+        displayName: 'Billing Creator',
+        bio: 'Billing test creator',
+        vibeId: 'clean',
+        plan: 'free',
+        createdAt: '2027-02-01T00:00:00.000Z',
+      },
+      { allowPrivilegedFields: true }
+    );
   });
 
   it('mergeProfileForSave honors explicit incoming.updatedAt and preserves existing profile fields', () => {
@@ -360,7 +366,7 @@ describe('Sync, Owner SEO/Billing, and Theme Save/Apply Fixes', () => {
     const modRes = createMockRes();
     await handleSeoAdminModerateBackground(
       makeReq({
-        headers: { 'x-user-email': 'arjunjareda2007@gmail.com' },
+        headers: { 'x-user-id': 'admin-owner-1', 'x-user-email': 'arjunjareda2007@gmail.com' },
         body: { username: 'synccreator' },
       }),
       modRes
@@ -681,7 +687,10 @@ describe('Sync, Owner SEO/Billing, and Theme Save/Apply Fixes', () => {
     assert.equal(getBlocksRes.state.body[2].embedMeta.lookStyle, 'profile_card');
 
     const getMeRes = createMockRes();
-    await handleGetMe(makeReq({ query: { userId: 'user-sync-1' } }), getMeRes);
+    await handleGetMe(
+      makeReq({ headers: proHeaders, query: { userId: 'user-sync-1' } }),
+      getMeRes
+    );
     assert.equal(getMeRes.state.statusCode, 200);
     assert.equal(getMeRes.state.body.profile.socialsPosition, 'bottom');
     assert.equal(getMeRes.state.body.profile.layoutSettings.cardLook, 'brand');

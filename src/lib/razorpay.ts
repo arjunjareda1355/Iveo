@@ -1,5 +1,6 @@
 export type { PlanPeriod, PaymentCurrency } from '../../api/_lib/razorpay.ts';
 import type { PlanPeriod, PaymentCurrency } from '../../api/_lib/razorpay.ts';
+import { buildAuthHeaders } from './clerkTokenBridge';
 
 declare global {
   interface Window {
@@ -90,11 +91,13 @@ export async function startProSubscriptionCheckout(
   // 2. Create order on backend
   let orderData: any;
   try {
+    const orderHeaders = await buildAuthHeaders({
+      'Content-Type': 'application/json',
+      ...(user.userId ? { 'x-user-id': user.userId } : {}),
+    });
     const orderRes = await fetch('/api/razorpay/create-order', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers: orderHeaders,
       body: JSON.stringify({
         period,
         currency,
@@ -154,11 +157,13 @@ export async function startProSubscriptionCheckout(
     }) => {
       // 4. Verify payment on server
       try {
+        const verifyHeaders = await buildAuthHeaders({
+          'Content-Type': 'application/json',
+          ...(user.userId ? { 'x-user-id': user.userId } : {}),
+        });
         const verifyRes = await fetch('/api/razorpay/verify-payment', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
+          headers: verifyHeaders,
           body: JSON.stringify({
             razorpay_order_id: response.razorpay_order_id,
             razorpay_payment_id: response.razorpay_payment_id,

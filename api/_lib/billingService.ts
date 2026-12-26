@@ -184,7 +184,7 @@ async function syncProfileRecord(existing: any, nextPlan: 'free' | 'pro', subscr
     primaryEmail: existing.primaryEmail || null,
     plan: nextPlan,
     subscription,
-  });
+  }, { allowPrivilegedFields: true });
   await Promise.race([
     firebaseSaveProfile(
       existing.username,

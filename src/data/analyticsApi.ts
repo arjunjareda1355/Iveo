@@ -2,6 +2,7 @@ import { sendTrackingRpc } from './trackingClient';
 import { TrackSource, normalizeAnalyticsSource } from '../lib/analytics/sources';
 import { DeviceType, detectDevice } from '../lib/analytics/device';
 import { AnalyticsResult, analyticsFromJson } from '../lib/analytics/types';
+import { buildAuthHeaders } from '../lib/clerkTokenBridge';
 
 export interface RecordEventInput {
   username: string;
@@ -76,7 +77,8 @@ export async function getAnalytics(
         to,
         isPro: isPro ? 'true' : 'false',
       });
-      const res = await fetch(`/api/analytics?${qs.toString()}`);
+      const authHeaders = await buildAuthHeaders(token ? { Authorization: `Bearer ${token}` } : {});
+      const res = await fetch(`/api/analytics?${qs.toString()}`, { headers: authHeaders });
       if (res.ok) {
         const srv = await res.json();
         if (srv && typeof srv === 'object' && Array.isArray(srv.by_day)) {

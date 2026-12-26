@@ -20,7 +20,7 @@ import {
   firebaseSaveAppearanceState,
   firebaseSaveProfile,
 } from './firebaseServer.ts';
-import { verifyClerkRequest } from './clerkAuth.ts';
+import { resolveVerifiedRequestActor } from './clerkAuth.ts';
 import { invalidatePublicPageCache } from './db-handlers.ts';
 import { notifyProfileSeoChanged } from './seoService.ts';
 import { getBackgroundsBaseDir, pruneOrphanedUserBackgrounds } from './backgroundUpload.ts';
@@ -150,8 +150,8 @@ interface RejectedActor {
 }
 
 async function resolveAppearanceActor(req: ExpressReq): Promise<ResolvedActor | RejectedActor> {
-  const clerkAuth = await verifyClerkRequest(req);
-  if (clerkAuth.enforced && !clerkAuth.verifiedByJwt) {
+  const actor = await resolveVerifiedRequestActor(req);
+  if (!actor.authenticated || !actor.userId) {
     return {
       ok: false,
       status: 401,
@@ -160,36 +160,14 @@ async function resolveAppearanceActor(req: ExpressReq): Promise<ResolvedActor | 
     };
   }
 
-  const userId = String(
-    (clerkAuth.verifiedByJwt && clerkAuth.userId)
-      ? clerkAuth.userId
-      : (req.headers['x-user-id'] || req.headers['x-iveo-user-id'] || req.query?.userId || req.body?.userId || '')
-  ).trim();
-  const email =
-    String(
-      req.headers['x-user-email'] ||
-        req.headers['x-iveo-email'] ||
-        req.query?.email ||
-        req.body?.primaryEmail ||
-        ''
-    )
-      .toLowerCase()
-      .trim() || null;
+  const userId = actor.userId;
+  const verifiedEmail = actor.emailVerified ? actor.email : null;
   const requestedUsername = String(
     req.query?.username || req.body?.username || req.headers['x-iveo-username'] || ''
   )
     .replace(/^@+/, '')
     .toLowerCase()
     .trim();
-
-  if (!userId && !email) {
-    return {
-      ok: false,
-      status: 401,
-      error: 'unauthorized',
-      message: 'Authentication required to manage appearance.',
-    };
-  }
 
   let profile: any = null;
   if (requestedUsername) {
@@ -210,8 +188,8 @@ async function resolveAppearanceActor(req: ExpressReq): Promise<ResolvedActor | 
 
     const authorized = await dbVerifyOwnership(
       requestedUsername,
-      userId || '',
-      email
+      userId,
+      verifiedEmail
     );
     if (!authorized) {
       return {
@@ -223,8 +201,8 @@ async function resolveAppearanceActor(req: ExpressReq): Promise<ResolvedActor | 
     }
   } else {
     const [dbProf, fbProf] = await Promise.all([
-      dbGetProfileByUserId(userId, email).catch(() => null),
-      withTimeout(firebaseGetProfileByUserId(userId, email), null),
+      dbGetProfileByUserId(userId, verifiedEmail).catch(() => null),
+      withTimeout(firebaseGetProfileByUserId(userId, verifiedEmail), null),
     ]);
     profile = selectFresherProfile(dbProf, fbProf).profile;
 
@@ -239,7 +217,7 @@ async function resolveAppearanceActor(req: ExpressReq): Promise<ResolvedActor | 
   }
 
   const cleanUsername = String(profile.username).replace(/^@+/, '').toLowerCase().trim();
-  const resolvedEmail = email || profile.primaryEmail || null;
+  const resolvedEmail = verifiedEmail || profile.primaryEmail || null;
   const planInfo = resolveEffectivePlan({
     email: resolvedEmail,
     storedPlan: profile.plan,

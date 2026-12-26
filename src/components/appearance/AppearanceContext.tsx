@@ -976,11 +976,11 @@ export const AppearanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         `/api/appearance/themes?username=${encodeURIComponent(session.username)}&_t=${Date.now()}`,
         {
           cache: 'no-store',
-          headers: {
+          headers: await buildAuthHeaders({
             'x-user-id': session.userId,
             'x-iveo-username': session.username,
             ...(session.primaryEmail ? { 'x-user-email': session.primaryEmail } : {}),
-          },
+          }),
         }
       );
       if (res.ok) {

@@ -8,6 +8,7 @@ import {
   BANNER_TARGET_WIDTH,
   BANNER_UPLOAD_LIMIT_BYTES,
 } from './cardBanner';
+import { buildAuthHeaders } from './clerkTokenBridge';
 
 export interface DecodedBannerFile {
   width: number;
@@ -270,15 +271,19 @@ export function uploadBannerToServerWithProgress(params: {
   height: number;
   size: number;
 }> {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/cards/banner', true);
-    xhr.setRequestHeader('Content-Type', 'application/json');
-    xhr.setRequestHeader('x-user-id', params.userId);
-    xhr.setRequestHeader('x-iveo-username', params.username);
-    if (params.primaryEmail) {
-      xhr.setRequestHeader('x-user-email', params.primaryEmail);
-    }
+  return buildAuthHeaders({
+    'Content-Type': 'application/json',
+    'x-user-id': params.userId,
+    'x-iveo-username': params.username,
+    ...(params.primaryEmail ? { 'x-user-email': params.primaryEmail } : {}),
+  }).then(
+    (headers) =>
+      new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/api/cards/banner', true);
+        Object.entries(headers).forEach(([k, v]) => {
+          xhr.setRequestHeader(k, v);
+        });
 
     xhr.upload.onprogress = (ev) => {
       if (ev.lengthComputable && params.onProgress) {
@@ -315,7 +320,8 @@ export function uploadBannerToServerWithProgress(params: {
         replaceSmallUrl: params.replaceSmallUrl || undefined,
       })
     );
-  });
+  })
+  );
 }
 
 export async function deleteCardBannersFromServer(params: {
@@ -330,15 +336,16 @@ export async function deleteCardBannersFromServer(params: {
   if (validUrls.length === 0 || !params.userId || !params.username) return;
 
   try {
+    const headers = await buildAuthHeaders({
+      'Content-Type': 'application/json',
+      'x-user-id': params.userId,
+      'x-iveo-username': params.username,
+      ...(params.primaryEmail ? { 'x-user-email': params.primaryEmail } : {}),
+    });
     await fetch('/api/cards/banner', {
       method: 'DELETE',
       keepalive: true,
-      headers: {
-        'Content-Type': 'application/json',
-        'x-user-id': params.userId,
-        'x-iveo-username': params.username,
-        ...(params.primaryEmail ? { 'x-user-email': params.primaryEmail } : {}),
-      },
+      headers,
       body: JSON.stringify({
         username: params.username,
         userId: params.userId,

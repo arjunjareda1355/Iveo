@@ -403,7 +403,7 @@ export async function handleGetPublicPage(req: ExpressReq, res: ExpressRes) {
     }
 
     if (cameFromFirebase && !dbProf && profile.username) {
-      dbSaveProfile({ ...profile, username: clean }).catch(() => {});
+      dbSaveProfile({ ...profile, username: clean }, { allowPrivilegedFields: true }).catch(() => {});
     }
 
     let allBlocks = await resolveAuthoritativeBlocks({
@@ -517,23 +517,42 @@ export async function handleGetPublicPage(req: ExpressReq, res: ExpressRes) {
  * Atomically validates, reserves, and claims a username in the database
  */
 export async function handleClaimUsername(req: ExpressReq, res: ExpressRes) {
-  const clerkAuth = await verifyClerkRequest(req);
-  if (clerkAuth.enforced && !clerkAuth.verifiedByJwt) {
+  const actor = await resolveVerifiedRequestActor(req);
+  if (!actor.authenticated || !actor.userId) {
     return res.status(401).json({ error: 'unauthorized', message: 'You must be signed in to claim an address.' });
   }
 
   const body = req.body || {};
-  const userId = (clerkAuth.verifiedByJwt && clerkAuth.userId
-    ? clerkAuth.userId
-    : (body.userId as string || req.headers['x-user-id'] as string || '')).trim();
+  const userId = actor.userId;
   const username = (body.username as string || '').replace(/^@+/, '').toLowerCase().trim();
   const previousUsernameHint = (body.previousUsername as string || '').replace(/^@+/, '').toLowerCase().trim() || null;
-  const primaryEmail = (body.primaryEmail as string || req.headers['x-user-email'] as string || '').toLowerCase().trim() || null;
-  const profileData = body.profile || body.profileData || body;
-
-  if (!userId) {
-    return res.status(401).json({ error: 'unauthorized', message: 'You must be signed in to claim an address.' });
-  }
+  // Never trust client-sent email, plan, subscription, or createdAt
+  const verifiedEmail = actor.emailVerified ? actor.email : null;
+  const rawProfile = body.profile || body.profileData || body;
+  const sanitizedProfileData: Record<string, any> = {
+    displayName: rawProfile?.displayName,
+    bio: rawProfile?.bio,
+    avatarUrl: rawProfile?.avatarUrl,
+    avatarType: rawProfile?.avatarType,
+    avatarId: rawProfile?.avatarId,
+    vibeId: rawProfile?.vibeId,
+    buttonShape: rawProfile?.buttonShape,
+    socials: rawProfile?.socials,
+    socialsPosition: rawProfile?.socialsPosition,
+    hideFooter: rawProfile?.hideFooter,
+    hideFromSearch: rawProfile?.hideFromSearch,
+    background: rawProfile?.background,
+    googleAnalyticsId: rawProfile?.googleAnalyticsId,
+    metaPixelId: rawProfile?.metaPixelId,
+    whatsappNumber: rawProfile?.whatsappNumber,
+    customSeoTitle: rawProfile?.customSeoTitle,
+    customSeoDescription: rawProfile?.customSeoDescription,
+    fontSettings: rawProfile?.fontSettings,
+    buttonColors: rawProfile?.buttonColors,
+    businessCard: rawProfile?.businessCard,
+    layoutSettings: rawProfile?.layoutSettings,
+    appearance: rawProfile?.appearance,
+  };
 
   if (!username) {
     return res.status(400).json({ error: 'missing_username', message: 'Username is required.' });
@@ -546,7 +565,7 @@ export async function handleClaimUsername(req: ExpressReq, res: ExpressRes) {
         firebaseIsUsernameClaimed(username, userId),
         { claimed: false }
       );
-      if (fbClaim.claimed && !fbClaim.isOwn && !isPrivilegedEmailServer(primaryEmail)) {
+      if (fbClaim.claimed && !fbClaim.isOwn && !isPrivilegedEmailServer(verifiedEmail)) {
         return res.status(409).json({
           ok: false,
           error: 'already_claimed',
@@ -561,7 +580,7 @@ export async function handleClaimUsername(req: ExpressReq, res: ExpressRes) {
       });
     }
 
-    const result = await dbClaimUsername(userId, username, profileData, primaryEmail, previousUsernameHint);
+    const result = await dbClaimUsername(userId, username, sanitizedProfileData, verifiedEmail, previousUsernameHint);
     if (!result.ok) {
       const statusCode = result.error === 'already_claimed' ? 409 : 400;
       return res.status(statusCode).json({
@@ -579,20 +598,21 @@ export async function handleClaimUsername(req: ExpressReq, res: ExpressRes) {
         await awaitFirebaseWrite(firebaseSaveRedirect(releasedOld, result.username), 'saveRedirect');
         await awaitFirebaseWrite(firebaseReleaseUsername(releasedOld, userId), 'releaseUsername');
       }
-      const claimCreatedAt = profileData?.createdAt || new Date().toISOString();
+      const existingAfterClaim = await dbGetProfile(result.username).catch(() => null);
+      const claimCreatedAt = existingAfterClaim?.createdAt || new Date().toISOString();
       const resolvedClaimPlan = resolveEffectivePlan({
-        email: primaryEmail,
-        storedPlan: profileData?.plan,
+        email: verifiedEmail || existingAfterClaim?.primaryEmail || null,
+        storedPlan: existingAfterClaim?.plan || 'free',
         createdAt: claimCreatedAt,
-        subscription: profileData?.subscription,
+        subscription: existingAfterClaim?.subscription || null,
       });
       await awaitFirebaseWrite(
         firebaseSaveProfile(
           result.username,
           {
-            ...(profileData || {}),
+            ...sanitizedProfileData,
             createdAt: claimCreatedAt,
-            primaryEmail,
+            primaryEmail: verifiedEmail || existingAfterClaim?.primaryEmail || null,
             plan: resolvedClaimPlan.plan,
           },
           userId
@@ -622,12 +642,12 @@ export async function handleClaimUsername(req: ExpressReq, res: ExpressRes) {
  * Retrieves user's claimed username and settings across any browser/device
  */
 export async function handleGetMe(req: ExpressReq, res: ExpressRes) {
-  const userId = (req.query.userId as string || req.headers['x-user-id'] as string || '').trim();
-  const email = (req.query.email as string || req.headers['x-user-email'] as string || '').toLowerCase().trim() || null;
-
-  if (!userId && !email) {
-    return res.status(400).json({ error: 'missing_user_id', message: 'User identifier required.' });
+  const actor = await resolveVerifiedRequestActor(req);
+  if (!actor.authenticated || !actor.userId) {
+    return res.status(401).json({ error: 'unauthorized', message: 'Valid session required.' });
   }
+  const userId = actor.userId;
+  const email = actor.emailVerified ? actor.email : null;
 
   try {
     const [dbProf, fbProf] = await Promise.all([
@@ -732,26 +752,45 @@ export async function handleGetMe(req: ExpressReq, res: ExpressRes) {
  * Safely migrates legacy local storage data into centralized database
  */
 export async function handleMigrateLegacy(req: ExpressReq, res: ExpressRes) {
+  const actor = await resolveVerifiedRequestActor(req);
+  if (!actor.authenticated || !actor.userId) {
+    return res.status(401).json({ error: 'unauthorized', message: 'Valid session required to migrate data.' });
+  }
+
   const body = req.body || {};
-  const userId = (body.userId as string || '').trim();
-  const username = (body.username as string || '').toLowerCase().trim();
-  const primaryEmail = (body.primaryEmail as string || '').toLowerCase().trim() || null;
+  const userId = actor.userId;
+  const username = (body.username as string || '').replace(/^@+/, '').toLowerCase().trim();
+  const verifiedEmail = actor.emailVerified ? actor.email : null;
   const profileData = body.profile || {};
   const blocks = Array.isArray(body.blocks) ? body.blocks : [];
 
-  if (!userId || !username) {
+  if (!username) {
     return res.status(400).json({ error: 'invalid_migration_payload' });
   }
 
   try {
-    // Check if username can be claimed / already owned
-    const claimRes = await dbClaimUsername(userId, username, profileData, primaryEmail);
-    if (!claimRes.ok && claimRes.error === 'already_claimed') {
-      return res.status(409).json({ ok: false, error: 'already_claimed' });
+    const existing = await dbGetProfile(username).catch(() => null);
+    if (existing) {
+      const authorized = await dbVerifyOwnership(username, userId, verifiedEmail);
+      if (!authorized) {
+        return res.status(403).json({ ok: false, error: 'unauthorized' });
+      }
+    } else {
+      const claimRes = await dbClaimUsername(userId, username, {
+        displayName: profileData?.displayName,
+        bio: profileData?.bio,
+        vibeId: profileData?.vibeId,
+      }, verifiedEmail);
+      if (!claimRes.ok && claimRes.error === 'already_claimed') {
+        return res.status(409).json({ ok: false, error: 'already_claimed' });
+      }
     }
 
     if (blocks.length > 0) {
-      await dbSaveBlocks(username, blocks, userId, primaryEmail);
+      const saveRes = await dbSaveBlocks(username, blocks, userId, verifiedEmail);
+      if (saveRes && !saveRes.ok) {
+        return res.status(saveRes.error === 'unauthorized' ? 403 : 400).json({ ok: false, error: saveRes.error });
+      }
     }
 
     return res.status(200).json({ ok: true, migrated: true, username });
@@ -765,8 +804,8 @@ export async function handleMigrateLegacy(req: ExpressReq, res: ExpressRes) {
  * Saves or updates profile in database with server-side ownership verification
  */
 export async function handleSaveProfile(req: ExpressReq, res: ExpressRes) {
-  const clerkAuth = await verifyClerkRequest(req);
-  if (clerkAuth.enforced && !clerkAuth.verifiedByJwt) {
+  const actor = await resolveVerifiedRequestActor(req);
+  if (!actor.authenticated || !actor.userId) {
     return res.status(401).json({ error: 'unauthorized', message: 'Valid session required to save profile.' });
   }
 
@@ -775,57 +814,71 @@ export async function handleSaveProfile(req: ExpressReq, res: ExpressRes) {
   if (!username) {
     return res.status(400).json({ error: 'missing_username' });
   }
-  const actorUserId = (clerkAuth.verifiedByJwt && clerkAuth.userId
-    ? clerkAuth.userId
-    : (body.userId || req.headers['x-user-id'] as string || 'owner')).trim();
+  const actorUserId = actor.userId;
+  const verifiedEmail = actor.emailVerified ? actor.email : null;
 
   try {
     const existing = await dbGetProfile(username).catch(() => null);
-    const resolvedEmail = body.primaryEmail || existing?.primaryEmail || req.headers['x-user-email'] as string || null;
+    if (existing) {
+      const authorized = await dbVerifyOwnership(username, actorUserId, verifiedEmail);
+      if (!authorized) {
+        return res.status(403).json({ error: 'unauthorized', message: 'You are not authorized to edit this page.' });
+      }
+    }
+
+    // Never accept client-sent email, userId, plan, subscription, createdAt, or restricted status values
+    const authoritativeEmail = existing?.primaryEmail ?? verifiedEmail ?? null;
     const resolvedPlanInfo = resolveEffectivePlan({
-      email: resolvedEmail,
-      storedPlan: body.plan ?? existing?.plan,
-      createdAt: body.createdAt ?? existing?.createdAt ?? null,
-      subscription: body.subscription !== undefined ? body.subscription : existing?.subscription,
+      email: authoritativeEmail,
+      storedPlan: existing?.plan || 'free',
+      createdAt: existing?.createdAt ?? null,
+      subscription: existing?.subscription ?? null,
     });
     const resolvedPlan = resolvedPlanInfo.plan;
-    const saveResult = await dbSaveProfile({
-      userId: actorUserId,
-      username,
-      displayName: body.displayName,
-      bio: body.bio,
-      avatarUrl: body.avatarUrl,
-      avatarType: body.avatarType,
-      avatarId: body.avatarId,
-      vibeId: body.vibeId,
-      buttonShape: body.buttonShape,
-      socials: body.socials,
-      socialsPosition: body.socialsPosition,
-      primaryEmail: resolvedEmail,
-      plan: resolvedPlan,
-      createdAt: body.createdAt,
-      subscription: body.subscription,
-      status: body.status,
-      isPublished: body.isPublished,
-      hideFooter: body.hideFooter,
-      hideFromSearch: body.hideFromSearch,
-      background:
-        body.background === undefined
-          ? undefined
-          : body.background === null
-            ? null
-            : parseBackgroundConfig(body.background) || { ...DEFAULT_BACKGROUND_CONFIG },
-      googleAnalyticsId: body.googleAnalyticsId,
-      metaPixelId: body.metaPixelId,
-      whatsappNumber: body.whatsappNumber,
-      customSeoTitle: body.customSeoTitle,
-      customSeoDescription: body.customSeoDescription,
-      fontSettings: body.fontSettings,
-      buttonColors: body.buttonColors,
-      businessCard: body.businessCard,
-      layoutSettings: body.layoutSettings,
-      appearance: body.appearance,
-    });
+
+    const allowedClientStatuses = new Set(['active', 'private', 'unpublished']);
+    const safeStatus =
+      typeof body.status === 'string' && allowedClientStatuses.has(body.status)
+        ? (body.status as 'active' | 'private' | 'unpublished')
+        : undefined;
+
+    const saveResult = await dbSaveProfile(
+      {
+        userId: actorUserId,
+        username,
+        displayName: body.displayName,
+        bio: body.bio,
+        avatarUrl: body.avatarUrl,
+        avatarType: body.avatarType,
+        avatarId: body.avatarId,
+        vibeId: body.vibeId,
+        buttonShape: body.buttonShape,
+        socials: body.socials,
+        socialsPosition: body.socialsPosition,
+        primaryEmail: verifiedEmail ?? undefined,
+        status: safeStatus,
+        isPublished: body.isPublished,
+        hideFooter: body.hideFooter,
+        hideFromSearch: body.hideFromSearch,
+        background:
+          body.background === undefined
+            ? undefined
+            : body.background === null
+              ? null
+              : parseBackgroundConfig(body.background) || { ...DEFAULT_BACKGROUND_CONFIG },
+        googleAnalyticsId: body.googleAnalyticsId,
+        metaPixelId: body.metaPixelId,
+        whatsappNumber: body.whatsappNumber,
+        customSeoTitle: body.customSeoTitle,
+        customSeoDescription: body.customSeoDescription,
+        fontSettings: body.fontSettings,
+        buttonColors: body.buttonColors,
+        businessCard: body.businessCard,
+        layoutSettings: body.layoutSettings,
+        appearance: body.appearance,
+      },
+      { allowPrivilegedFields: false }
+    );
 
     if (saveResult && !saveResult.ok) {
       if (saveResult.error === 'unauthorized') {
@@ -835,12 +888,28 @@ export async function handleSaveProfile(req: ExpressReq, res: ExpressRes) {
     }
 
     const savedAt = saveResult?.updatedAt || new Date().toISOString();
-    const firebasePayload = saveResult?.profile || {
-      ...body,
-      primaryEmail: resolvedEmail,
-      plan: resolvedPlan,
-      updatedAt: savedAt,
-    };
+    const firebasePayload = saveResult?.profile
+      ? {
+          ...saveResult.profile,
+          primaryEmail: authoritativeEmail,
+          plan: resolvedPlan,
+          subscription: existing?.subscription ?? null,
+          updatedAt: savedAt,
+        }
+      : {
+          username,
+          displayName: body.displayName ?? existing?.displayName ?? username,
+          bio: body.bio ?? existing?.bio ?? '',
+          avatarUrl: body.avatarUrl ?? existing?.avatarUrl ?? null,
+          vibeId: body.vibeId ?? existing?.vibeId ?? 'clean',
+          socials: body.socials ?? existing?.socials ?? {},
+          socialsPosition: body.socialsPosition ?? existing?.socialsPosition ?? 'top',
+          isPublished: body.isPublished ?? existing?.isPublished ?? true,
+          primaryEmail: authoritativeEmail,
+          plan: resolvedPlan,
+          subscription: existing?.subscription ?? null,
+          updatedAt: savedAt,
+        };
 
     await awaitFirebaseWrite(
       firebaseSaveProfile(username, firebasePayload, actorUserId),
@@ -892,11 +961,16 @@ const AVATAR_DIR = path.resolve(process.cwd(), 'data', 'avatars');
  * Securely uploads and stores user avatar on server disk + durable DB/Firestore fallback
  */
 export async function handleUploadAvatar(req: ExpressReq, res: ExpressRes) {
+  const actor = await resolveVerifiedRequestActor(req);
+  if (!actor.authenticated || !actor.userId) {
+    return res.status(401).json({ error: 'unauthorized', message: 'Valid session required to update avatar.' });
+  }
+
   const body = req.body || {};
   const username = (body.username as string || '').replace(/^@+/, '').toLowerCase().trim();
   const dataUrl = body.dataUrl as string;
-  const userId = (body.userId as string || req.headers['x-user-id'] as string || '').trim();
-  const primaryEmail = (body.primaryEmail as string || req.headers['x-user-email'] as string || '').toLowerCase().trim() || null;
+  const userId = actor.userId;
+  const verifiedEmail = actor.emailVerified ? actor.email : null;
 
   if (!username || !/^[a-z0-9._-]+$/.test(username)) {
     return res.status(400).json({ error: 'missing_username' });
@@ -907,13 +981,14 @@ export async function handleUploadAvatar(req: ExpressReq, res: ExpressRes) {
   }
 
   try {
-    // Verify ownership before overwriting avatar
+    // Verify ownership strictly against authenticated caller identity
     const existing = await dbGetProfile(username);
-    if (existing) {
-      const authorized = await dbVerifyOwnership(username, userId || existing.userId, primaryEmail || existing.primaryEmail);
-      if (!authorized) {
-        return res.status(403).json({ error: 'unauthorized', message: 'You are not authorized to update this avatar.' });
-      }
+    if (!existing) {
+      return res.status(404).json({ error: 'profile_not_found', message: 'Profile not found.' });
+    }
+    const authorized = await dbVerifyOwnership(username, userId, verifiedEmail);
+    if (!authorized) {
+      return res.status(403).json({ error: 'unauthorized', message: 'You are not authorized to update this avatar.' });
     }
 
     const matches = dataUrl.match(/^data:(image\/[a-z0-9+.-]+);base64,(.+)$/i);
@@ -935,39 +1010,21 @@ export async function handleUploadAvatar(req: ExpressReq, res: ExpressRes) {
 
     const avatarUrl = `/api/avatar/${username}?v=${Date.now()}`;
 
-    // Update in database + durable avatarData fallback immediately while preserving existing fields
     const updatedAvatarProfile = {
-      userId: userId || existing?.userId || 'owner',
+      userId,
       username,
-      displayName: existing?.displayName || username,
-      bio: existing?.bio || '',
       avatarUrl,
       avatarData: dataUrl,
       avatarType: 'uploaded' as const,
       avatarId: null,
-      vibeId: existing?.vibeId || 'clean',
-      buttonShape: existing?.buttonShape ?? null,
-      socials: existing?.socials || {},
-      socialsPosition: (existing?.socialsPosition || 'top') as 'top' | 'bottom' | 'both',
-      primaryEmail: primaryEmail || existing?.primaryEmail || null,
-      plan: isPrivilegedEmailServer(primaryEmail || existing?.primaryEmail) ? 'pro' : (existing?.plan || 'free'),
-      hideFooter: existing?.hideFooter,
-      hideFromSearch: existing?.hideFromSearch,
-      background: existing?.background ?? null,
-      googleAnalyticsId: existing?.googleAnalyticsId ?? null,
-      metaPixelId: existing?.metaPixelId ?? null,
-      whatsappNumber: existing?.whatsappNumber ?? null,
-      customSeoTitle: existing?.customSeoTitle ?? null,
-      customSeoDescription: existing?.customSeoDescription ?? null,
-      fontSettings: existing?.fontSettings ?? null,
-      buttonColors: existing?.buttonColors ?? null,
-      businessCard: existing?.businessCard ?? null,
-      layoutSettings: existing?.layoutSettings ?? null,
-      appearance: existing?.appearance ?? null,
+      primaryEmail: verifiedEmail ?? undefined,
     };
-    await dbSaveProfile(updatedAvatarProfile);
+    const saveRes = await dbSaveProfile(updatedAvatarProfile, { allowPrivilegedFields: false });
+    if (saveRes && !saveRes.ok) {
+      return res.status(saveRes.error === 'unauthorized' ? 403 : 400).json({ error: saveRes.error });
+    }
     await awaitFirebaseWrite(
-      firebaseSaveProfile(username, updatedAvatarProfile, updatedAvatarProfile.userId),
+      firebaseSaveProfile(username, saveRes?.profile || { ...existing, ...updatedAvatarProfile }, existing.userId || userId),
       'saveProfile'
     );
 
@@ -1035,11 +1092,16 @@ export async function handleServeAvatar(req: ExpressReq, res: ExpressRes) {
  * Validates & stores custom uploaded background image (PNG/JPG/WebP/AVIF <= 5MB)
  */
 export async function handleUploadBackground(req: ExpressReq, res: ExpressRes) {
+  const actor = await resolveVerifiedRequestActor(req);
+  if (!actor.authenticated || !actor.userId) {
+    return res.status(401).json({ ok: false, error: 'unauthorized', message: 'Valid session required to upload background.' });
+  }
+
   const body = req.body || {};
   const username = (body.username as string || '').replace(/^@+/, '').toLowerCase().trim();
   const dataUrl = body.dataUrl as string;
-  const userId = (body.userId as string || req.headers['x-user-id'] as string || '').trim();
-  const primaryEmail = (body.primaryEmail as string || req.headers['x-user-email'] as string || '').toLowerCase().trim() || null;
+  const userId = actor.userId;
+  const verifiedEmail = actor.emailVerified ? actor.email : null;
 
   if (!username) {
     return res.status(400).json({ ok: false, error: 'missing_username' });
@@ -1050,11 +1112,12 @@ export async function handleUploadBackground(req: ExpressReq, res: ExpressRes) {
 
   try {
     const existing = await dbGetProfile(username).catch(() => null);
-    if (existing) {
-      const authorized = await dbVerifyOwnership(username, userId || existing.userId, primaryEmail || existing.primaryEmail);
-      if (!authorized) {
-        return res.status(403).json({ ok: false, error: 'unauthorized', message: 'Not authorized to upload background for this profile.' });
-      }
+    if (!existing) {
+      return res.status(404).json({ ok: false, error: 'profile_not_found' });
+    }
+    const authorized = await dbVerifyOwnership(username, userId, verifiedEmail);
+    if (!authorized) {
+      return res.status(403).json({ ok: false, error: 'unauthorized', message: 'Not authorized to upload background for this profile.' });
     }
 
     const saved = saveUploadedBackgroundImage(username, dataUrl);
@@ -1121,18 +1184,16 @@ export async function handleGetBlocks(req: ExpressReq, res: ExpressRes) {
  */
 export async function handleSaveBlocks(req: ExpressReq, res: ExpressRes) {
   res.setHeader('Cache-Control', 'no-store, max-age=0, must-revalidate');
-  const clerkAuth = await verifyClerkRequest(req);
-  if (clerkAuth.enforced && !clerkAuth.verifiedByJwt) {
+  const actor = await resolveVerifiedRequestActor(req);
+  if (!actor.authenticated || !actor.userId) {
     return res.status(401).json({ error: 'unauthorized', message: 'Valid session required to save blocks.' });
   }
 
   const body = req.body || {};
   const username = (body.username as string || '').replace(/^@+/, '').toLowerCase().trim();
   const blocks = Array.isArray(body.blocks) ? body.blocks : [];
-  const userId = (clerkAuth.verifiedByJwt && clerkAuth.userId
-    ? clerkAuth.userId
-    : (body.userId as string || req.headers['x-user-id'] as string || '')).trim();
-  const primaryEmail = (body.primaryEmail as string || req.headers['x-user-email'] as string || '').toLowerCase().trim() || null;
+  const userId = actor.userId;
+  const primaryEmail = actor.emailVerified ? actor.email : null;
 
   if (!username) {
     return res.status(400).json({ error: 'missing_username' });
@@ -1238,13 +1299,23 @@ export async function handleSaveContact(req: ExpressReq, res: ExpressRes) {
  * Owner retrieves collected contacts (strictly scoped to username)
  */
 export async function handleGetContacts(req: ExpressReq, res: ExpressRes) {
-  const username = (req.query.username as string || '').toLowerCase().trim();
+  const actor = await resolveVerifiedRequestActor(req);
+  if (!actor.authenticated || !actor.userId) {
+    return res.status(401).json({ error: 'unauthorized', message: 'Sign in required to view contacts.' });
+  }
+
+  const username = (req.query.username as string || '').replace(/^@+/, '').toLowerCase().trim();
   const search = (req.query.search as string || '').toLowerCase().trim();
   const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
   const pageSize = Math.max(1, parseInt(req.query.pageSize as string, 10) || 20);
 
   if (!username) {
-    return res.status(200).json({ rows: [], total: 0 });
+    return res.status(400).json({ error: 'missing_username' });
+  }
+
+  const authorized = await dbVerifyOwnership(username, actor.userId, actor.emailVerified ? actor.email : null);
+  if (!authorized) {
+    return res.status(403).json({ error: 'unauthorized', message: 'You are not authorized to view these contacts.' });
   }
 
   try {
@@ -1268,6 +1339,7 @@ export async function handleGetContacts(req: ExpressReq, res: ExpressRes) {
     const total = contacts.length;
     const from = (page - 1) * pageSize;
     const rows = contacts.slice(from, from + pageSize);
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
     return res.status(200).json({ rows, total });
   } catch (err: any) {
     return res.status(500).json({ error: 'fetch_failed', message: err?.message });
@@ -1279,18 +1351,32 @@ export async function handleGetContacts(req: ExpressReq, res: ExpressRes) {
  * Owner deletes contact(s)
  */
 export async function handleDeleteContacts(req: ExpressReq, res: ExpressRes) {
+  const actor = await resolveVerifiedRequestActor(req);
+  if (!actor.authenticated || !actor.userId) {
+    return res.status(401).json({ error: 'unauthorized', message: 'Sign in required to delete contacts.' });
+  }
+
   const body = req.body || {};
-  const username = (req.query.username as string || body.username as string || '').toLowerCase().trim();
+  const username = (req.query.username as string || body.username as string || '').replace(/^@+/, '').toLowerCase().trim();
   const contactId = (req.query.id as string || req.query.contactId as string || body.contactId as string || body.id as string || '').trim();
   const all = Boolean(req.query.all === 'true' || body.all);
 
+  if (!username) {
+    return res.status(400).json({ error: 'missing_username', message: 'Username is required.' });
+  }
+
+  const authorized = await dbVerifyOwnership(username, actor.userId, actor.emailVerified ? actor.email : null);
+  if (!authorized) {
+    return res.status(403).json({ error: 'unauthorized', message: 'You are not authorized to delete these contacts.' });
+  }
+
   try {
     if (all) {
-      await dbDeleteAllContacts(username || undefined);
-      if (username) await awaitFirebaseWrite(firebaseDeleteAllContacts(username), 'deleteAllContacts');
+      await dbDeleteAllContacts(username);
+      await awaitFirebaseWrite(firebaseDeleteAllContacts(username), 'deleteAllContacts');
     } else if (contactId) {
-      await dbDeleteContact(username || undefined, contactId);
-      if (username) await awaitFirebaseWrite(firebaseDeleteContact(username, contactId), 'deleteContact');
+      await dbDeleteContact(username, contactId);
+      await awaitFirebaseWrite(firebaseDeleteContact(username, contactId), 'deleteContact');
     }
     return res.status(200).json({ ok: true });
   } catch (err: any) {
@@ -1349,6 +1435,11 @@ export async function handleUnlockLink(req: ExpressReq, res: ExpressRes) {
  * Owner sets or removes password on a link and syncs block.isProtected state
  */
 export async function handleSetLinkPassword(req: ExpressReq, res: ExpressRes) {
+  const actor = await resolveVerifiedRequestActor(req);
+  if (!actor.authenticated || !actor.userId) {
+    return res.status(401).json({ ok: false, error: 'unauthorized', message: 'Sign in required to manage link passwords.' });
+  }
+
   const { linkId, password, remove, username } = req.body || {};
   const cleanLinkId = typeof linkId === 'string' ? linkId.trim() : '';
   const cleanUser = typeof username === 'string' ? username.replace(/^@+/, '').toLowerCase().trim() : '';
@@ -1357,26 +1448,41 @@ export async function handleSetLinkPassword(req: ExpressReq, res: ExpressRes) {
   }
 
   try {
-    let resolvedOwner: string | null = cleanUser || null;
+    const verifiedEmail = actor.emailVerified ? actor.email : null;
+    const ownerProfile = cleanUser
+      ? await dbGetProfile(cleanUser).catch(() => null)
+      : await dbGetProfileByUserId(actor.userId, verifiedEmail).catch(() => null);
+    if (!ownerProfile || !ownerProfile.username) {
+      return res.status(404).json({ ok: false, error: 'profile_not_found' });
+    }
+    const targetUsername = String(ownerProfile.username).replace(/^@+/, '').toLowerCase().trim();
+    const authorized = await dbVerifyOwnership(targetUsername, actor.userId, verifiedEmail);
+    if (!authorized) {
+      return res.status(403).json({ ok: false, error: 'unauthorized', message: 'You are not authorized to manage passwords for this page.' });
+    }
+
+    const ownerBlocks = await dbGetBlocks(targetUsername).catch(() => []);
+    if (!ownerBlocks.some((b: any) => String(b?.id || '') === cleanLinkId)) {
+      return res.status(404).json({ ok: false, error: 'link_not_found', message: 'Link does not belong to this profile.' });
+    }
+
     if (remove) {
-      resolvedOwner = (await dbClearLinkPassword(cleanLinkId, cleanUser || undefined)) || resolvedOwner;
+      await dbClearLinkPassword(cleanLinkId, targetUsername);
     } else {
       if (!password || typeof password !== 'string' || password.trim().length < 4 || password.trim().length > 64) {
         return res.status(400).json({ ok: false, error: 'invalid_password' });
       }
-      resolvedOwner = (await dbSetLinkPassword(cleanLinkId, password.trim(), cleanUser || undefined)) || resolvedOwner;
+      await dbSetLinkPassword(cleanLinkId, password.trim(), targetUsername);
     }
 
-    if (resolvedOwner) {
-      const updatedBlocks = await dbGetBlocks(resolvedOwner).catch(() => []);
-      if (updatedBlocks.length > 0) {
-        await Promise.race([
-          firebaseSaveBlocks(resolvedOwner, updatedBlocks).catch(() => {}),
-          new Promise((resolve) => setTimeout(resolve, 1800)),
-        ]);
-      }
-      invalidatePublicPageCache(resolvedOwner);
+    const updatedBlocks = await dbGetBlocks(targetUsername).catch(() => []);
+    if (updatedBlocks.length > 0) {
+      await Promise.race([
+        firebaseSaveBlocks(targetUsername, updatedBlocks).catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 1800)),
+      ]);
     }
+    invalidatePublicPageCache(targetUsername);
 
     return res.status(200).json({ ok: true, isProtected: !remove });
   } catch (err: any) {
@@ -1386,13 +1492,24 @@ export async function handleSetLinkPassword(req: ExpressReq, res: ExpressRes) {
 
 /**
  * GET /api/link-password/status?username=...
- * Returns list of block IDs currently password-protected for the user
+ * Returns list of block IDs currently password-protected for the authenticated owner
  */
 export async function handleGetProtectedLinkIds(req: ExpressReq, res: ExpressRes) {
+  const actor = await resolveVerifiedRequestActor(req);
+  if (!actor.authenticated || !actor.userId) {
+    return res.status(401).json({ ok: false, error: 'unauthorized', protectedIds: [] });
+  }
+
   const username = String(req.query.username || '').replace(/^@+/, '').toLowerCase().trim();
   if (!username) {
-    return res.status(200).json({ ok: true, protectedIds: [] });
+    return res.status(400).json({ ok: false, error: 'missing_username', protectedIds: [] });
   }
+
+  const authorized = await dbVerifyOwnership(username, actor.userId, actor.emailVerified ? actor.email : null);
+  if (!authorized) {
+    return res.status(403).json({ ok: false, error: 'unauthorized', protectedIds: [] });
+  }
+
   try {
     const protectedIds = await dbGetProtectedLinkIds(username);
     return res.status(200).json({ ok: true, protectedIds });
@@ -1406,17 +1523,15 @@ export async function handleGetProtectedLinkIds(req: ExpressReq, res: ExpressRes
  * Soft-deletes account for 3-day grace window (takes page offline, locks username, preserves data until expiry or re-login)
  */
 export async function handleDeleteAccount(req: ExpressReq, res: ExpressRes) {
-  const clerkAuth = await verifyClerkRequest(req);
-  if (clerkAuth.enforced && !clerkAuth.verifiedByJwt) {
+  const actor = await resolveVerifiedRequestActor(req);
+  if (!actor.authenticated || !actor.userId) {
     return res.status(401).json({ error: 'unauthorized', message: 'Valid session required to delete account.' });
   }
 
   const body = req.body || {};
   const username = (body.username as string || '').replace(/^@+/, '').toLowerCase().trim();
-  const userId = (clerkAuth.verifiedByJwt && clerkAuth.userId
-    ? clerkAuth.userId
-    : (body.userId as string || req.headers['x-user-id'] as string || '')).trim();
-  const primaryEmail = (body.primaryEmail as string || req.headers['x-user-email'] as string || '').toLowerCase().trim() || null;
+  const userId = actor.userId;
+  const primaryEmail = actor.emailVerified ? actor.email : null;
 
   if (!username) {
     return res.status(400).json({ error: 'missing_username' });
@@ -1504,9 +1619,20 @@ export async function handleRecordAnalyticsEvent(req: ExpressReq, res: ExpressRe
  * GET /api/analytics?username=...&from=...&to=...&isPro=...
  */
 export async function handleGetAnalytics(req: ExpressReq, res: ExpressRes) {
+  const actor = await resolveVerifiedRequestActor(req);
+  if (!actor.authenticated || !actor.userId) {
+    return res.status(401).json({ error: 'unauthorized', message: 'Sign in required to view analytics.' });
+  }
+
   const username = (req.query.username as string || '').replace(/^@+/, '').toLowerCase().trim();
   if (!username) {
     return res.status(400).json({ error: 'missing_username' });
+  }
+
+  const verifiedEmail = actor.emailVerified ? actor.email : null;
+  const authorized = await dbVerifyOwnership(username, actor.userId, verifiedEmail);
+  if (!authorized) {
+    return res.status(403).json({ error: 'unauthorized', message: 'You are not authorized to view analytics for this page.' });
   }
 
   const now = new Date();
@@ -1519,16 +1645,25 @@ export async function handleGetAnalytics(req: ExpressReq, res: ExpressRes) {
   if (/^\d{4}-\d{2}-\d{2}$/.test(rawTo) && !Number.isNaN(toDate.getTime())) {
     toDate.setUTCHours(23, 59, 59, 999);
   }
-  const isPro = req.query.isPro === 'true' || req.query.isPro === '1';
 
   try {
+    // Always compute Pro status server-side — never trust req.query.isPro
+    const profile = await dbGetProfile(username).catch(() => null);
+    const planInfo = resolveEffectivePlan({
+      email: profile?.primaryEmail || verifiedEmail,
+      storedPlan: profile?.plan || 'free',
+      createdAt: profile?.createdAt ?? null,
+      subscription: profile?.subscription ?? null,
+    });
+
     const data = await dbGetAnalytics(
       username,
       Number.isNaN(fromDate.getTime()) ? defaultFrom : fromDate,
       Number.isNaN(toDate.getTime()) ? now : toDate,
-      isPro
+      planInfo.isPro
     );
-    return res.status(200).json(data);
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    return res.status(200).json({ ...data, isPro: planInfo.isPro });
   } catch (err: any) {
     return res.status(500).json({ error: 'analytics_fetch_failed', message: err?.message });
   }
@@ -1827,14 +1962,8 @@ export async function handleSocialEmbedLookup(req: ExpressReq, res: ExpressRes) 
  * Never serves the owner's token to other creators or public visitors.
  */
 export async function handlePinterestTokenProfile(req: ExpressReq, res: ExpressRes) {
-  const email = String(req.headers['x-user-email'] || '').toLowerCase().trim();
-  if (!email || !isPrivilegedEmailServer(email)) {
-    return res.status(403).json({
-      ok: false,
-      error: 'forbidden',
-      message: 'Pinterest app token import is restricted to the platform owner account.',
-    });
-  }
+  const adminActor = await requireVerifiedAdmin(req, res);
+  if (!adminActor) return;
 
   try {
     const connection = await fetchPinterestAccountFromToken();
@@ -2172,17 +2301,21 @@ export async function handleEpidemicStream(req: ExpressReq, res: ExpressRes) {
  * GET /api/subscription/invoice
  */
 export async function handleGetSubscription(req: ExpressReq, res: ExpressRes) {
+  const actor = await resolveVerifiedRequestActor(req);
+  if (!actor.authenticated || !actor.userId) {
+    return res.status(401).json({ ok: false, error: 'unauthorized', message: 'Authentication required to view billing details.' });
+  }
   const rawUsername = String(req.query.username || '').replace(/^@+/, '').toLowerCase().trim();
-  const userId = String(req.query.userId || req.headers['x-user-id'] || '').trim();
-  const email = String(req.query.email || req.headers['x-user-email'] || '').toLowerCase().trim() || null;
+  const userId = actor.userId;
+  const verifiedEmail = actor.emailVerified ? actor.email : null;
   const limitRaw = parseInt(String(req.query.limit || '10'), 10);
   const offsetRaw = parseInt(String(req.query.offset || '0'), 10);
 
   try {
-    if (rawUsername && (userId || email) && !isPrivilegedEmailServer(email)) {
+    if (rawUsername && !isPrivilegedEmailServer(verifiedEmail)) {
       const existing = await dbGetProfile(rawUsername).catch(() => null);
       if (existing) {
-        const authorized = await dbVerifyOwnership(existing.username, userId || undefined, email || undefined);
+        const authorized = await dbVerifyOwnership(existing.username, userId, verifiedEmail);
         if (!authorized) {
           return res.status(403).json({ ok: false, error: 'unauthorized', message: 'Not authorized to view billing details for this account.' });
         }
@@ -2191,8 +2324,8 @@ export async function handleGetSubscription(req: ExpressReq, res: ExpressRes) {
 
     const snapshot = await getBillingSnapshot({
       username: rawUsername || null,
-      userId: userId || null,
-      email,
+      userId,
+      email: verifiedEmail,
       limit: Number.isFinite(limitRaw) ? limitRaw : 10,
       offset: Number.isFinite(offsetRaw) ? offsetRaw : 0,
     });
@@ -2205,22 +2338,25 @@ export async function handleGetSubscription(req: ExpressReq, res: ExpressRes) {
 }
 
 export async function handleCancelSubscription(req: ExpressReq, res: ExpressRes) {
+  const actor = await resolveVerifiedRequestActor(req);
+  if (!actor.authenticated || !actor.userId) {
+    return res.status(401).json({ ok: false, error: 'unauthorized' });
+  }
   const body = req.body || {};
   const rawUsername = String(body.username || '').replace(/^@+/, '').toLowerCase().trim();
-  const userId = String(body.userId || req.headers['x-user-id'] || '').trim();
-  const email = String(body.email || req.headers['x-user-email'] || '').toLowerCase().trim() || null;
+  const userId = actor.userId;
+  const verifiedEmail = actor.emailVerified ? actor.email : null;
   const mode = body.mode === 'immediate' ? 'immediate' : 'end_of_period';
   const reason = typeof body.reason === 'string' ? body.reason : null;
 
-  if (!rawUsername && !userId) {
-    return res.status(400).json({ ok: false, error: 'missing_identifier' });
-  }
-
   try {
+    if (rawUsername && !(await dbVerifyOwnership(rawUsername, userId, verifiedEmail))) {
+      return res.status(403).json({ ok: false, error: 'unauthorized' });
+    }
     const result = await cancelBillingSubscription({
       username: rawUsername || null,
-      userId: userId || null,
-      email,
+      userId,
+      email: verifiedEmail,
       mode,
       reason,
       actor: 'user',
@@ -2241,20 +2377,23 @@ export async function handleCancelSubscription(req: ExpressReq, res: ExpressRes)
 }
 
 export async function handleReactivateSubscription(req: ExpressReq, res: ExpressRes) {
+  const actor = await resolveVerifiedRequestActor(req);
+  if (!actor.authenticated || !actor.userId) {
+    return res.status(401).json({ ok: false, error: 'unauthorized' });
+  }
   const body = req.body || {};
   const rawUsername = String(body.username || '').replace(/^@+/, '').toLowerCase().trim();
-  const userId = String(body.userId || req.headers['x-user-id'] || '').trim();
-  const email = String(body.email || req.headers['x-user-email'] || '').toLowerCase().trim() || null;
-
-  if (!rawUsername && !userId) {
-    return res.status(400).json({ ok: false, error: 'missing_identifier' });
-  }
+  const userId = actor.userId;
+  const verifiedEmail = actor.emailVerified ? actor.email : null;
 
   try {
+    if (rawUsername && !(await dbVerifyOwnership(rawUsername, userId, verifiedEmail))) {
+      return res.status(403).json({ ok: false, error: 'unauthorized' });
+    }
     const result = await reactivateBillingSubscription({
       username: rawUsername || null,
-      userId: userId || null,
-      email,
+      userId,
+      email: verifiedEmail,
     });
 
     if (!result.ok) {
@@ -2272,21 +2411,24 @@ export async function handleReactivateSubscription(req: ExpressReq, res: Express
 }
 
 export async function handleSwitchSubscriptionCycle(req: ExpressReq, res: ExpressRes) {
+  const actor = await resolveVerifiedRequestActor(req);
+  if (!actor.authenticated || !actor.userId) {
+    return res.status(401).json({ ok: false, error: 'unauthorized' });
+  }
   const body = req.body || {};
   const rawUsername = String(body.username || '').replace(/^@+/, '').toLowerCase().trim();
-  const userId = String(body.userId || req.headers['x-user-id'] || '').trim();
-  const email = String(body.email || req.headers['x-user-email'] || '').toLowerCase().trim() || null;
+  const userId = actor.userId;
+  const verifiedEmail = actor.emailVerified ? actor.email : null;
   const targetCycle = body.cycle === 'yearly' || body.period === 'yearly' ? 'yearly' : 'monthly';
 
-  if (!rawUsername && !userId) {
-    return res.status(400).json({ ok: false, error: 'missing_identifier' });
-  }
-
   try {
+    if (rawUsername && !(await dbVerifyOwnership(rawUsername, userId, verifiedEmail))) {
+      return res.status(403).json({ ok: false, error: 'unauthorized' });
+    }
     const result = await switchBillingCycle({
       username: rawUsername || null,
-      userId: userId || null,
-      email,
+      userId,
+      email: verifiedEmail,
       targetCycle,
     });
 
@@ -2309,27 +2451,27 @@ export async function handleSwitchSubscriptionCycle(req: ExpressReq, res: Expres
 }
 
 export async function handleGetSubscriptionHistory(req: ExpressReq, res: ExpressRes) {
-  const rawUsername = String(req.query.username || '').replace(/^@+/, '').toLowerCase().trim();
-  const userId = String(req.query.userId || req.headers['x-user-id'] || '').trim();
-  const email = String(req.query.email || req.headers['x-user-email'] || '').toLowerCase().trim() || null;
-  const limitRaw = parseInt(String(req.query.limit || '10'), 10);
-  const offsetRaw = parseInt(String(req.query.offset || '0'), 10);
-
-  if (!userId && !email) {
+  const actor = await resolveVerifiedRequestActor(req);
+  if (!actor.authenticated || !actor.userId) {
     return res.status(401).json({ ok: false, error: 'unauthorized', message: 'Authentication required to access billing history.' });
   }
+  const rawUsername = String(req.query.username || '').replace(/^@+/, '').toLowerCase().trim();
+  const userId = actor.userId;
+  const verifiedEmail = actor.emailVerified ? actor.email : null;
+  const limitRaw = parseInt(String(req.query.limit || '10'), 10);
+  const offsetRaw = parseInt(String(req.query.offset || '0'), 10);
 
   try {
     const target = rawUsername
       ? await dbGetProfile(rawUsername).catch(() => null)
-      : await dbGetProfileByUserId(userId, email).catch(() => null);
+      : await dbGetProfileByUserId(userId, verifiedEmail).catch(() => null);
     if (!target) {
       return res.status(200).json({ ok: true, billingHistory: [], historyTotal: 0, hasMoreHistory: false });
     }
 
     const authorized =
-      isPrivilegedEmailServer(email) ||
-      (await dbVerifyOwnership(target.username, userId || undefined, email || undefined));
+      isPrivilegedEmailServer(verifiedEmail) ||
+      (await dbVerifyOwnership(target.username, userId, verifiedEmail));
     if (!authorized) {
       return res.status(403).json({ ok: false, error: 'unauthorized' });
     }
@@ -2358,23 +2500,26 @@ export async function handleGetSubscriptionHistory(req: ExpressReq, res: Express
 }
 
 export async function handleGetSubscriptionInvoice(req: ExpressReq, res: ExpressRes) {
-  const rawUsername = String(req.query.username || '').replace(/^@+/, '').toLowerCase().trim();
-  const invoiceId = String(req.query.invoiceId || req.query.id || '').trim();
-  const userId = String(req.query.userId || req.headers['x-user-id'] || '').trim();
-  const email = String(req.query.email || req.headers['x-user-email'] || '').toLowerCase().trim() || null;
-
-  if (!invoiceId) {
-    return res.status(400).json({ ok: false, error: 'missing_invoice_id' });
-  }
-  if (!userId && !email) {
+  const actor = await resolveVerifiedRequestActor(req);
+  if (!actor.authenticated || !actor.userId) {
     return res.status(401).json({ ok: false, error: 'unauthorized', message: 'Authentication required to download invoices.' });
   }
+  const rawUsername = String(req.query.username || '').replace(/^@+/, '').toLowerCase().trim();
+  const invoiceId = String(req.query.invoiceId || req.query.id || '').trim();
+  const userId = actor.userId;
+  const verifiedEmail = actor.emailVerified ? actor.email : null;
 
   try {
+    if (rawUsername && !(await dbVerifyOwnership(rawUsername, userId, verifiedEmail))) {
+      return res.status(403).json({ ok: false, error: 'unauthorized' });
+    }
+    if (!invoiceId) {
+      return res.status(400).json({ ok: false, error: 'missing_invoice_id' });
+    }
     const result = await getVerifiedInvoice({
       username: rawUsername || null,
-      userId: userId || null,
-      email,
+      userId,
+      email: verifiedEmail,
       invoiceId,
     });
     if (!result.ok) {
@@ -2537,7 +2682,10 @@ function checkAdminGscRateLimit(key: string): boolean {
 
 async function requireVerifiedAdmin(req: ExpressReq, res: ExpressRes) {
   const actor = await resolveVerifiedRequestActor(req);
-  if (!actor.authenticated || !isPrivilegedEmailServer(actor.email)) {
+  const emailAllowed = actor.enforced
+    ? actor.emailVerified && isPrivilegedEmailServer(actor.email)
+    : isPrivilegedEmailServer(actor.email);
+  if (!actor.authenticated || !emailAllowed) {
     res.status(403).json({
       ok: false,
       error: 'forbidden',
@@ -2559,7 +2707,7 @@ async function resolveVerifiedCreatorScope(
   actorEmail: string | null;
 } | null> {
   const actor = await resolveVerifiedRequestActor(req);
-  if (!actor.authenticated) {
+  if (!actor.authenticated || !actor.userId) {
     res.status(401).json({
       ok: false,
       error: 'unauthorized',
@@ -2568,13 +2716,12 @@ async function resolveVerifiedCreatorScope(
     return null;
   }
 
-  const isAdmin = isPrivilegedEmailServer(actor.email);
+  const verifiedEmail = actor.emailVerified ? actor.email : null;
+  const isAdmin = isPrivilegedEmailServer(verifiedEmail);
   let ownedProfile: any = null;
-  if (actor.userId) {
-    ownedProfile = await dbGetProfileByUserId(actor.userId).catch(() => null);
-    if (!ownedProfile) {
-      ownedProfile = await withTimeout(firebaseGetProfileByUserId(actor.userId), null);
-    }
+  ownedProfile = await dbGetProfileByUserId(actor.userId).catch(() => null);
+  if (!ownedProfile) {
+    ownedProfile = await withTimeout(firebaseGetProfileByUserId(actor.userId), null);
   }
 
   const ownUsername = ownedProfile?.username
@@ -2592,7 +2739,7 @@ async function resolveVerifiedCreatorScope(
         username: requested,
         isAdmin: true,
         actorUserId: actor.userId,
-        actorEmail: actor.email,
+        actorEmail: verifiedEmail,
       };
     }
     if (ownUsername && requested !== ownUsername) {
@@ -2604,17 +2751,16 @@ async function resolveVerifiedCreatorScope(
       return null;
     }
     if (!ownUsername) {
-      // Verify ownership directly against requested profile if profile lookup by userId wasn't cached
       let targetProf = await dbGetProfile(requested).catch(() => null);
       if (!targetProf) {
         targetProf = await withTimeout(firebaseGetProfile(requested), null);
       }
-      const ownsTarget =
-        Boolean(targetProf) &&
-        ((actor.userId && targetProf.userId === actor.userId) ||
-          (actor.email &&
-            targetProf.primaryEmail &&
-            String(targetProf.primaryEmail).toLowerCase().trim() === actor.email));
+      const ownsTarget = Boolean(
+        targetProf &&
+          targetProf.userId &&
+          targetProf.userId !== 'owner' &&
+          targetProf.userId === actor.userId
+      );
       if (!ownsTarget) {
         res.status(403).json({
           ok: false,
@@ -2627,7 +2773,7 @@ async function resolveVerifiedCreatorScope(
         username: requested,
         isAdmin: false,
         actorUserId: actor.userId,
-        actorEmail: actor.email,
+        actorEmail: verifiedEmail,
       };
     }
   }
@@ -2876,9 +3022,15 @@ export async function handleSeoAdminOverview(req: ExpressReq, res: ExpressRes) {
       },
     } as any);
     const q = typeof req.query.q === 'string' ? req.query.q : undefined;
+    const rawFilter = typeof req.query.filter === 'string' ? req.query.filter : 'all';
+    const filter = (
+      ['all', 'indexable', 'excluded', 'missing_bio', 'missing_avatar', 'custom_seo'].includes(rawFilter)
+        ? rawFilter
+        : 'all'
+    ) as 'all' | 'indexable' | 'excluded' | 'missing_bio' | 'missing_avatar' | 'custom_seo';
     const page = Number(req.query.page || '1') || 1;
     const pageSize = Number(req.query.pageSize || '25') || 25;
-    const report = await getSeoHealthReport(origin, { q, page, pageSize });
+    const report = await getSeoHealthReport(origin, { q, filter, page, pageSize });
     res.setHeader('Cache-Control', 'no-store, max-age=0');
     return res.status(200).json({ ok: true, report });
   } catch (err: any) {
@@ -2942,6 +3094,96 @@ export async function handleSeoAdminInspect(req: ExpressReq, res: ExpressRes) {
     return res.status(200).json({ ok: true, targetUrl: canonical, localValidation, gsc });
   } catch (err: any) {
     return res.status(500).json({ ok: false, error: 'inspect_failed', message: err?.message });
+  }
+}
+
+/**
+ * POST /api/seo/admin/submit
+ * Owner-only single profile URL ping & sitemap refresh (bypasses creator cooldown).
+ */
+export async function handleSeoAdminSubmit(req: ExpressReq, res: ExpressRes) {
+  if (!isSafeSameOriginMutation(req)) {
+    return res.status(403).json({ ok: false, error: 'forbidden_origin' });
+  }
+  const adminActor = await requireVerifiedAdmin(req, res);
+  if (!adminActor) return;
+
+  const rawUsername = String(req.body?.username || req.query.u || '').replace(/^@+/, '').toLowerCase().trim();
+  if (!rawUsername) {
+    return res.status(400).json({ ok: false, error: 'missing_username', message: 'Enter a creator handle to submit.' });
+  }
+
+  try {
+    const page = await loadPublicPage(rawUsername);
+    if (!page) {
+      return res.status(404).json({
+        ok: false,
+        error: 'profile_not_found',
+        message: `No public profile found for @${rawUsername}.`,
+      });
+    }
+
+    const blocks = await resolveAuthoritativeBlocks({ username: page.username, profile: page }).catch(() => []);
+    const nowTs = Date.now();
+    const activePublicCount = (blocks || []).filter((b: any) => {
+      if (!b || b.isActive === false || b.isArchived || b.isProtected) return false;
+      if (b.startAt && Date.parse(b.startAt) > nowTs) return false;
+      if (b.endAt && Date.parse(b.endAt) <= nowTs) return false;
+      return true;
+    }).length;
+
+    const decision = evaluateProfileIndexability({
+      username: page.username,
+      bio: page.bio ?? undefined,
+      socials: page.socials,
+      activeBlockCount: activePublicCount,
+      status: page.status || 'active',
+      isPublished: page.isPublished !== false,
+      hideFromSearch: page.hideFromSearch,
+    });
+
+    if (!decision.indexable) {
+      return res.status(400).json({
+        ok: false,
+        error: 'profile_not_indexable',
+        reason: decision.reason,
+        message: `@${page.username} is not indexable (${decision.reason}).`,
+      });
+    }
+
+    invalidateSitemapCache(`admin_submit:${page.username}`);
+    const origin = getCanonicalSiteOrigin();
+    const canonical = `${origin}/@${encodeURIComponent(page.username)}`;
+
+    const [, pingResult] = await Promise.all([
+      generateSitemapXml(origin).catch(() => null),
+      notifyIndexNow([canonical], {
+        scope: page.username,
+        bypassDedup: true,
+      }),
+    ]);
+
+    await appendSeoIntegrationEvent({
+      type: 'admin_ping',
+      scope: page.username,
+      provider: 'seo',
+      targetUrl: canonical,
+      httpStatus: 200,
+      outcome: pingResult.ok ? 'success' : 'info',
+      detail: redactSecrets(
+        [pingResult.status, pingResult.bingBatchStatus].filter(Boolean).join(' · ')
+      ),
+    }).catch(() => {});
+
+    return res.status(200).json({
+      ok: true,
+      username: page.username,
+      targetUrl: canonical,
+      sitemapUrl: `${origin}/sitemap-profiles.xml`,
+      ping: pingResult,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: 'admin_submit_failed', message: err?.message });
   }
 }
 

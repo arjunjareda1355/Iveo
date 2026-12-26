@@ -13,6 +13,7 @@ import {
 import { SectionScreenShell } from './SectionScreenShell';
 import { OklchColorPicker } from './OklchColorPicker';
 import { useAppearance } from './AppearanceContext';
+import { buildAuthHeaders } from '../../lib/clerkTokenBridge';
 import {
   BACKGROUND_CATEGORIES_V2,
   CATALOG_BACKGROUNDS,
@@ -304,14 +305,15 @@ export const BackgroundScreen: React.FC<BackgroundScreenProps> = ({ onOpenPrevie
 
       let finalAssetUrl = dataUrl;
       if (!isDemo && session.userId && session.username) {
+        const headers = await buildAuthHeaders({
+          'Content-Type': 'application/json',
+          'x-user-id': session.userId,
+          'x-iveo-username': session.username,
+          ...(session.primaryEmail ? { 'x-user-email': session.primaryEmail } : {}),
+        });
         const res = await fetch('/api/appearance/background-image', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-user-id': session.userId,
-            'x-iveo-username': session.username,
-            ...(session.primaryEmail ? { 'x-user-email': session.primaryEmail } : {}),
-          },
+          headers,
           body: JSON.stringify({
             username: session.username,
             dataUrl,

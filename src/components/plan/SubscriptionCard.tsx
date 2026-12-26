@@ -7,6 +7,7 @@ import { useUpgradeDialog } from './UpgradeDialogProvider';
 import { useIvioSession } from '../../auth/useIvioSession';
 import { useToast } from '../ui/Toast';
 import { downloadInvoicePdf } from '../../lib/invoicePdf';
+import { buildAuthHeaders as buildClerkAuthHeaders } from '../../lib/clerkTokenBridge';
 import {
   BillingHistoryRecord,
   BillingNotification,
@@ -48,11 +49,11 @@ export const SubscriptionCard: React.FC = () => {
   const userId = session.userId || '';
   const email = session.primaryEmail || '';
 
-  const buildAuthHeaders = useCallback(() => {
-    const headers: Record<string, string> = {};
-    if (userId) headers['x-user-id'] = userId;
-    if (email) headers['x-user-email'] = email;
-    return headers;
+  const buildAuthHeaders = useCallback(async (extra: Record<string, string> = {}) => {
+    const base: Record<string, string> = { ...extra };
+    if (userId) base['x-user-id'] = userId;
+    if (email) base['x-user-email'] = email;
+    return buildClerkAuthHeaders(base);
   }, [userId, email]);
 
   const persistLocalSub = useCallback(
@@ -77,7 +78,7 @@ export const SubscriptionCard: React.FC = () => {
 
       const res = await fetch(`/api/subscription?${qs.toString()}`, {
         cache: 'no-store',
-        headers: buildAuthHeaders(),
+        headers: await buildAuthHeaders(),
       });
       if (!res.ok) return;
       const data = await res.json().catch(() => null);
@@ -186,10 +187,9 @@ export const SubscriptionCard: React.FC = () => {
     try {
       const res = await fetch('/api/subscription/cancel', {
         method: 'POST',
-        headers: {
+        headers: await buildAuthHeaders({
           'Content-Type': 'application/json',
-          ...buildAuthHeaders(),
-        },
+        }),
         body: JSON.stringify({
           username: uname || undefined,
           userId: userId || undefined,
@@ -221,10 +221,9 @@ export const SubscriptionCard: React.FC = () => {
     try {
       const res = await fetch('/api/subscription/reactivate', {
         method: 'POST',
-        headers: {
+        headers: await buildAuthHeaders({
           'Content-Type': 'application/json',
-          ...buildAuthHeaders(),
-        },
+        }),
         body: JSON.stringify({
           username: uname || undefined,
           userId: userId || undefined,
@@ -250,10 +249,9 @@ export const SubscriptionCard: React.FC = () => {
     try {
       const res = await fetch('/api/subscription/switch-cycle', {
         method: 'POST',
-        headers: {
+        headers: await buildAuthHeaders({
           'Content-Type': 'application/json',
-          ...buildAuthHeaders(),
-        },
+        }),
         body: JSON.stringify({
           username: uname || undefined,
           userId: userId || undefined,
@@ -288,7 +286,7 @@ export const SubscriptionCard: React.FC = () => {
 
       const res = await fetch(`/api/subscription/history?${qs.toString()}`, {
         cache: 'no-store',
-        headers: buildAuthHeaders(),
+        headers: await buildAuthHeaders(),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.ok) {
@@ -332,7 +330,7 @@ export const SubscriptionCard: React.FC = () => {
 
       const res = await fetch(`/api/subscription/invoice?${qs.toString()}`, {
         cache: 'no-store',
-        headers: buildAuthHeaders(),
+        headers: await buildAuthHeaders(),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.ok || !data?.invoice) {

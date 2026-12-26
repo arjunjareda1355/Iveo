@@ -1,3 +1,5 @@
+import { buildAuthHeaders } from '../lib/clerkTokenBridge';
+
 const rawSupabaseUrl = ((typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) || '').trim().replace(/\/+$/, '');
 const anonKey = ((typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_ANON_KEY) || '').trim();
 
@@ -17,9 +19,13 @@ export async function setLinkPassword(
   }
 
   // Sync to Azure SQL / Isolated Server Store
+  const authHeaders = await buildAuthHeaders({
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  });
   const serverRes = await fetch('/api/link-password', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders,
     body: JSON.stringify({ linkId, password: cleanPass, username: username || undefined }),
   });
   if (!serverRes.ok) {
@@ -75,9 +81,13 @@ export async function clearLinkPassword(
   username?: string | null
 ): Promise<void> {
   // Sync to Azure SQL / Isolated Server Store with explicit remove flag
+  const authHeaders = await buildAuthHeaders({
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  });
   const serverRes = await fetch('/api/link-password', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders,
     body: JSON.stringify({ linkId, remove: true, username: username || undefined }),
   });
   if (!serverRes.ok) {
@@ -131,7 +141,10 @@ export async function getProtectedLinkIds(
     const merged = new Set<string>();
     if (username) {
       try {
-        const res = await fetch(`/api/link-password/status?username=${encodeURIComponent(username)}`);
+        const authHeaders = await buildAuthHeaders(token ? { Authorization: `Bearer ${token}` } : {});
+        const res = await fetch(`/api/link-password/status?username=${encodeURIComponent(username)}`, {
+          headers: authHeaders,
+        });
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data?.protectedIds)) {

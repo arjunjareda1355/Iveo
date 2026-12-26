@@ -14,11 +14,21 @@ import {
   processWebhookEvent,
   recordCheckoutPending,
 } from './_lib/billingService.ts';
+import { resolveVerifiedWebRequestActor } from './_lib/clerkAuth.ts';
+import { dbGetProfile, dbVerifyOwnership } from './_lib/azureSql.ts';
 
 export const dynamic = 'force-dynamic';
 
 export async function handleCreateOrder(request: Request): Promise<Response> {
   try {
+    const actor = await resolveVerifiedWebRequestActor(request);
+    if (!actor.authenticated || !actor.userId) {
+      return Response.json(
+        { error: actor.error || 'unauthorized', message: 'Authentication required to start checkout' },
+        { status: 401 }
+      );
+    }
+
     let body: any = {};
     try {
       body = await request.json();
@@ -31,20 +41,40 @@ export async function handleCreateOrder(request: Request): Promise<Response> {
 
     const period: PlanPeriod = body.period === 'yearly' ? 'yearly' : 'monthly';
     const currency: PaymentCurrency = body.currency === 'USD' ? 'USD' : 'INR';
+    const verifiedEmail = actor.emailVerified ? actor.email || undefined : undefined;
+    const rawUsername = typeof body.username === 'string'
+      ? body.username.replace(/^@+/, '').toLowerCase().trim()
+      : '';
+
+    let verifiedUsername: string | undefined = rawUsername || undefined;
+    if (rawUsername) {
+      const existing = await dbGetProfile(rawUsername);
+      if (existing) {
+        const authorized = await dbVerifyOwnership(rawUsername, actor.userId, verifiedEmail || null);
+        if (!authorized) {
+          return Response.json(
+            { error: 'forbidden', message: 'You are not authorized to start checkout for this page' },
+            { status: 403 }
+          );
+        }
+      }
+    } else {
+      verifiedUsername = undefined;
+    }
 
     const order = await createRazorpayOrder({
       period,
       currency,
-      userId: typeof body.userId === 'string' ? body.userId : undefined,
-      username: typeof body.username === 'string' ? body.username : undefined,
-      email: typeof body.email === 'string' ? body.email : undefined,
+      userId: actor.userId,
+      username: verifiedUsername,
+      email: verifiedEmail,
     });
 
     try {
       const recorded = await recordCheckoutPending({
-        username: typeof body.username === 'string' ? body.username : undefined,
-        userId: typeof body.userId === 'string' ? body.userId : undefined,
-        email: typeof body.email === 'string' ? body.email : undefined,
+        username: verifiedUsername,
+        userId: actor.userId,
+        email: verifiedEmail,
         period,
         currency,
         orderId: order.id,
@@ -88,6 +118,14 @@ export async function handleCreateOrder(request: Request): Promise<Response> {
 
 export async function handleVerifyPayment(request: Request): Promise<Response> {
   try {
+    const actor = await resolveVerifiedWebRequestActor(request);
+    if (!actor.authenticated || !actor.userId) {
+      return Response.json(
+        { error: actor.error || 'unauthorized', message: 'Authentication required to verify payment' },
+        { status: 401 }
+      );
+    }
+
     let body: any = {};
     try {
       body = await request.json();
@@ -104,10 +142,25 @@ export async function handleVerifyPayment(request: Request): Promise<Response> {
       razorpay_signature,
       period: rawPeriod,
       currency: rawCurrency,
-      userId,
       username,
-      email,
     } = body;
+
+    const verifiedEmail = actor.emailVerified ? actor.email || undefined : undefined;
+    const rawUsername = typeof username === 'string'
+      ? username.replace(/^@+/, '').toLowerCase().trim()
+      : '';
+    if (rawUsername) {
+      const existing = await dbGetProfile(rawUsername);
+      if (existing) {
+        const authorized = await dbVerifyOwnership(rawUsername, actor.userId, verifiedEmail || null);
+        if (!authorized) {
+          return Response.json(
+            { error: 'forbidden', message: 'You are not authorized to verify payment for this page' },
+            { status: 403 }
+          );
+        }
+      }
+    }
 
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
       return Response.json(
@@ -150,6 +203,17 @@ export async function handleVerifyPayment(request: Request): Promise<Response> {
         );
       }
 
+      const noteUserId = typeof payment?.notes?.userId === 'string' ? payment.notes.userId.trim() : '';
+      if (noteUserId && noteUserId !== actor.userId) {
+        return Response.json(
+          {
+            error: 'order_owner_mismatch',
+            message: 'Payment order does not belong to the signed-in account',
+          },
+          { status: 403 }
+        );
+      }
+
       if (payment.status !== 'captured' && payment.status !== 'authorized') {
         return Response.json(
           {
@@ -167,9 +231,9 @@ export async function handleVerifyPayment(request: Request): Promise<Response> {
 
     // 3. Persist Pro plan, verified invoice & billing history atomically
     const activated = await activateOrRenewSubscription({
-      username: typeof username === 'string' ? username : undefined,
-      userId: typeof userId === 'string' ? userId : undefined,
-      email: typeof email === 'string' ? email : undefined,
+      username: rawUsername || undefined,
+      userId: actor.userId,
+      email: verifiedEmail,
       period,
       currency,
       orderId: razorpay_order_id,
@@ -184,16 +248,15 @@ export async function handleVerifyPayment(request: Request): Promise<Response> {
 
     // 4. Update database profile if Supabase is connected
     const supabase = adminClient();
-    if (supabase && (userId || username)) {
+    if (supabase && (actor.userId || rawUsername)) {
       try {
         let query = supabase.from('profiles').update({
           plan: 'pro',
         });
 
-        if (userId) {
-          query = query.eq('user_id', userId);
-        } else if (username) {
-          query = query.eq('username', String(username).replace(/^@+/, '').toLowerCase());
+        query = query.eq('user_id', actor.userId);
+        if (rawUsername) {
+          query = query.eq('username', rawUsername);
         }
 
         const { error: dbError } = await query;

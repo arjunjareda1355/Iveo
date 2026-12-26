@@ -175,9 +175,13 @@ function useClerkSession(): IveoSession {
     if (!activeUser?.id) return;
     try {
       const email = activeUser.primaryEmailAddress?.emailAddress || '';
+      const headers = await buildAuthHeaders({
+        'x-user-id': activeUser.id,
+        ...(email ? { 'x-user-email': email } : {}),
+      });
       const res = await fetch(
         `/api/me?userId=${encodeURIComponent(activeUser.id)}&email=${encodeURIComponent(email)}&_t=${Date.now()}`,
-        { cache: 'no-cache' }
+        { cache: 'no-cache', headers }
       );
       if (res.ok) {
         const data = await res.json();
@@ -239,9 +243,13 @@ function useClerkSession(): IveoSession {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 3000);
         try {
+          const headers = await buildAuthHeaders({
+            'x-user-id': activeUser.id,
+            ...(email ? { 'x-user-email': email } : {}),
+          });
           const res = await fetch(
             `/api/me?userId=${encodeURIComponent(activeUser.id)}&email=${encodeURIComponent(email)}`,
-            { signal: controller.signal, cache: 'no-cache' }
+            { signal: controller.signal, cache: 'no-cache', headers }
           );
           if (res.ok) {
             const data = await res.json();
@@ -532,17 +540,24 @@ function useClerkSession(): IveoSession {
         if (rawLegacy || rawBlocks) {
           const legacyProf = rawLegacy ? JSON.parse(rawLegacy) : {};
           const legacyBlocks = rawBlocks ? JSON.parse(rawBlocks) : [];
-          fetch('/api/migrate-legacy', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              userId: activeUser.id,
-              username,
-              primaryEmail,
-              profile: legacyProf,
-              blocks: legacyBlocks,
-            }),
+          void buildAuthHeaders({
+            'Content-Type': 'application/json',
+            'x-user-id': activeUser.id,
+            ...(primaryEmail ? { 'x-user-email': primaryEmail } : {}),
           })
+            .then((headers) =>
+              fetch('/api/migrate-legacy', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                  userId: activeUser.id,
+                  username,
+                  primaryEmail,
+                  profile: legacyProf,
+                  blocks: legacyBlocks,
+                }),
+              })
+            )
             .then(() => {
               localStorage.setItem(migrationKey, 'true');
             })

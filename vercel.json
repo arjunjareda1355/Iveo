@@ -64,6 +64,7 @@
     { "source": "/api/seo/admin/regenerate-sitemap", "destination": "/api/data?action=seo-regenerate" },
     { "source": "/api/seo/admin/validate", "destination": "/api/data?action=seo-validate" },
     { "source": "/api/seo/admin/inspect", "destination": "/api/data?action=seo-inspect" },
+    { "source": "/api/seo/admin/submit", "destination": "/api/data?action=seo-admin-submit" },
     { "source": "/api/seo/admin/bing-stats", "destination": "/api/data?action=seo-bing-stats" },
     { "source": "/api/seo/admin/moderate-background", "destination": "/api/data?action=seo-moderate-background" },
     { "source": "/api/seo/admin/gsc-config", "destination": "/api/data?action=seo-gsc-config" },

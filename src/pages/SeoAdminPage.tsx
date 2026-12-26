@@ -1,21 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  Search,
-  RefreshCw,
-  CheckCircle2,
-  AlertTriangle,
-  XCircle,
-  ExternalLink,
-  ArrowLeft,
-  ShieldCheck,
-  FileCode2,
-  Activity,
-  CreditCard,
-  ChevronDown,
-} from 'lucide-react';
+import { ArrowLeft, Loader2, RefreshCw } from 'lucide-react';
 import { Logo } from '../components/ui/Logo';
-import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Container } from '../components/ui/Container';
 import { useIvioSession } from '../auth/useIvioSession';
@@ -23,167 +9,34 @@ import { isOwnerEmail } from '../lib/plan';
 import { usePageMeta } from '../hooks/usePageMeta';
 import { useToast } from '../components/ui/Toast';
 import { buildAuthHeaders } from '../lib/clerkTokenBridge';
+import { AdminOverviewTab } from '../components/admin/seo/AdminOverviewTab';
+import { AdminProfilesTab } from '../components/admin/seo/AdminProfilesTab';
+import { AdminInspectorTab } from '../components/admin/seo/AdminInspectorTab';
+import { AdminIntegrationsTab } from '../components/admin/seo/AdminIntegrationsTab';
+import { AdminBillingTab } from '../components/admin/seo/AdminBillingTab';
+import {
+  formatShortDateTime,
+  type AdminSeoTab,
+  type AdminValidationResult,
+  type BingStatsResponse,
+  type GscConfigSummary,
+  type GscConnectionTestResult,
+  type ProfileFilter,
+  type SeoHealthReport,
+} from '../components/admin/seo/types';
 
-interface ValidationResult {
-  username: string;
-  displayName?: string;
-  found: boolean;
-  indexable: boolean;
-  httpStatus: number;
-  robotsDirective?: string;
-  reason: string;
-  canonical: string | null;
-  title: string | null;
-  description: string | null;
-  ogImage?: string;
-  issues: Array<{
-    username: string;
-    severity: 'error' | 'warning' | 'info';
-    code: string;
-    message: string;
-  }>;
-}
-
-interface SeoHealthReport {
-  generatedAt: string;
-  canonicalDomain: string;
-  metrics: {
-    totalProfiles: number;
-    indexableProfiles: number;
-    nonIndexableProfiles: number;
-    missingBioCount: number;
-    missingAvatarCount: number;
-  };
-  sitemap: {
-    url: string;
-    totalUrls: number;
-    pages: number;
-    lastGeneratedAt: string | null;
-    lastInvalidatedAt: string | null;
-    lastInvalidationReason: string | null;
-  };
-  searchEngines: {
-    gscConfigured: boolean;
-    gscHasEnv?: boolean;
-    gscHasSavedFile?: boolean;
-    gscSource?: 'env' | 'stored' | 'none';
-    gscError?: string | null;
-    gscSiteUrl?: string;
-    bingConfigured: boolean;
-    indexNowConfigured: boolean;
-    googleSearchConsole?: {
-      configured: boolean;
-      source?: 'env' | 'stored' | 'none';
-      hasSavedFile?: boolean;
-      hasEnv?: boolean;
-      error?: string | null;
-      serviceAccountEmail?: string | null;
-      projectId?: string | null;
-      privateKeyIdPreview?: string | null;
-      propertyUrl?: string;
-      updatedAt?: string | null;
-      updatedBy?: string | null;
-      lastTestAt?: string | null;
-      lastTestStatus?: string | null;
-      lastPermissionLevel?: string | null;
-      lastError?: string | null;
-      encryptionKeyStatus?: string;
-    };
-    indexNow?: {
-      configured: boolean;
-      keyFileUrl?: string | null;
-      source?: string;
-    };
-    recentSubmissions?: Array<{
-      engine: string;
-      provider?: string;
-      scope?: string;
-      status: string;
-      outcome?: string;
-      httpStatus?: number | null;
-      detail?: string;
-      targetUrl?: string;
-      timestamp: string;
-    }>;
-  };
-  issues: Array<{
-    username: string;
-    severity: 'error' | 'warning' | 'info';
-    code: string;
-    message: string;
-  }>;
-  profiles: Array<{
-    username: string;
-    displayName: string;
-    status: string;
-    indexable: boolean;
-    reason: string;
-    hasBio: boolean;
-    hasAvatar: boolean;
-    customSeo: boolean;
-    updatedAt: string;
-  }>;
-  profilesPagination?: {
-    page: number;
-    pageSize: number;
-    total: number;
-    totalPages: number;
-    query: string;
-  };
-}
-
-const AccordionSection: React.FC<{
-  title: string;
-  icon: React.ReactNode;
-  statusText?: string;
-  statusTone?: 'ok' | 'warn' | 'muted' | 'error';
-  open: boolean;
-  onToggle: () => void;
-  id?: string;
-  children: React.ReactNode;
-}> = ({ title, icon, statusText, statusTone = 'muted', open, onToggle, id, children }) => {
-  const toneClass =
-    statusTone === 'ok'
-      ? 'text-emerald-700'
-      : statusTone === 'error'
-        ? 'text-red-600'
-        : statusTone === 'warn'
-          ? 'text-amber-700'
-          : 'text-muted';
-
-  return (
-    <Card id={id} className="p-0 overflow-hidden scroll-mt-20">
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={open}
-        className="w-full px-4 py-3.5 sm:px-5 flex items-center justify-between gap-2 text-left hover:bg-surface-2/50 transition-colors cursor-pointer min-w-0"
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="text-ink shrink-0">{icon}</span>
-          <span className="text-[15px] font-semibold text-ink truncate">{title}</span>
-        </div>
-        <div className="flex items-center gap-2.5 shrink-0">
-          {statusText && (
-            <span className={`text-[12px] font-mono ${toneClass} hidden xs:inline sm:inline`}>
-              {statusText}
-            </span>
-          )}
-          <ChevronDown
-            size={16}
-            className={`text-muted transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
-          />
-        </div>
-      </button>
-      {open && <div className="px-4 pb-4 pt-2 sm:px-5 sm:pb-5 border-t border-border">{children}</div>}
-    </Card>
-  );
-};
+const NAV_TABS: Array<{ id: AdminSeoTab; label: string }> = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'profiles', label: 'Profiles' },
+  { id: 'inspector', label: 'Inspector' },
+  { id: 'integrations', label: 'Integrations' },
+  { id: 'billing', label: 'Billing' },
+];
 
 export const SeoAdminPage: React.FC = () => {
   usePageMeta({
-    title: 'SEO Health & Search Console | Iveo',
-    description: 'SEO audit, sitemap status, and URL indexability inspector.',
+    title: 'SEO Console | Iveo',
+    description: 'Site search health, sitemap sync, profile checks, and integrations.',
     robots: 'noindex, nofollow',
   });
 
@@ -192,7 +45,42 @@ export const SeoAdminPage: React.FC = () => {
 
   const isSignedIn = Boolean(session.isLoaded && session.isSignedIn);
   const isAdmin = Boolean(isSignedIn && isOwnerEmail(session.primaryEmail));
-  const adminEmail = isAdmin ? (session.primaryEmail || '') : '';
+  const adminEmail = isAdmin ? session.primaryEmail || '' : '';
+
+  const [activeTab, setActiveTab] = useState<AdminSeoTab>('overview');
+
+  // Overview & profiles report state
+  const [report, setReport] = useState<SeoHealthReport | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [isRegenerating, setIsRegenerating] = useState(false);
+
+  // Profiles search/filter/pagination state
+  const [auditQuery, setAuditQuery] = useState('');
+  const [auditFilter, setAuditFilter] = useState<ProfileFilter>('all');
+  const [auditPage, setAuditPage] = useState(1);
+  const [moderatingUsername, setModeratingUsername] = useState<string | null>(null);
+  const [submittingUsername, setSubmittingUsername] = useState<string | null>(null);
+
+  // Inspector state
+  const [inspectUsername, setInspectUsername] = useState('');
+  const [validating, setValidating] = useState(false);
+  const [validation, setValidation] = useState<AdminValidationResult | null>(null);
+  const [gscResult, setGscResult] = useState<any>(null);
+  const [inspectorSubmitMsg, setInspectorSubmitMsg] = useState<string | null>(null);
+
+  // Integrations state
+  const [gscSummary, setGscSummary] = useState<GscConfigSummary | null>(null);
+  const [gscLoading, setGscLoading] = useState(false);
+  const [bingStats, setBingStats] = useState<BingStatsResponse | null>(null);
+  const [bingLoading, setBingLoading] = useState(false);
+
+  // Billing inspector state
+  const [billingUsername, setBillingUsername] = useState('');
+  const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('monthly');
+  const [billingLoading, setBillingLoading] = useState(false);
+  const [billingError, setBillingError] = useState<string | null>(null);
+  const [billingData, setBillingData] = useState<any>(null);
 
   const buildRequestHeaders = useCallback(
     async (extra: Record<string, string> = {}) => {
@@ -204,51 +92,20 @@ export const SeoAdminPage: React.FC = () => {
     [session.userId, session.primaryEmail]
   );
 
-  // Admin state
-  const [report, setReport] = useState<SeoHealthReport | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [isRegenerating, setIsRegenerating] = useState(false);
-  const [bingStats, setBingStats] = useState<any>(null);
-  const [bingLoading, setBingLoading] = useState(false);
-
-  // Shared validator state
-  const [inspectUsername, setInspectUsername] = useState('');
-  const [validating, setValidating] = useState(false);
-  const [validation, setValidation] = useState<ValidationResult | null>(null);
-  const [gscResult, setGscResult] = useState<any>(null);
-
-  // Accordion open state (only Validator open by default per W4.4)
-  const [openValidator, setOpenValidator] = useState(true);
-  const [openSitemaps, setOpenSitemaps] = useState(false);
-  const [openAudit, setOpenAudit] = useState(false);
-  const [openBilling, setOpenBilling] = useState(false);
-  const [showAllEvents, setShowAllEvents] = useState(false);
-
-  // Audit search + pagination (admin)
-  const [auditQuery, setAuditQuery] = useState('');
-  const [auditPage, setAuditPage] = useState(1);
-  const [moderatingUsername, setModeratingUsername] = useState<string | null>(null);
-
-  // Billing inspector state (admin)
-  const [billingUsername, setBillingUsername] = useState('');
-  const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('monthly');
-  const [billingLoading, setBillingLoading] = useState(false);
-  const [billingError, setBillingError] = useState<string | null>(null);
-  const [billingData, setBillingData] = useState<any>(null);
-
   const loadAdminReport = useCallback(
-    async (opts?: { q?: string; page?: number }) => {
+    async (opts?: { q?: string; filter?: ProfileFilter; page?: number }) => {
       if (!isAdmin || !adminEmail) return;
       setLoading(true);
       setError(null);
       try {
         const qVal = opts?.q !== undefined ? opts.q : auditQuery;
+        const fVal = opts?.filter !== undefined ? opts.filter : auditFilter;
         const pVal = opts?.page !== undefined ? opts.page : auditPage;
         const params = new URLSearchParams({
           adminEmail,
           page: String(pVal),
           pageSize: '25',
+          filter: fVal,
         });
         if (qVal.trim()) params.set('q', qVal.trim());
 
@@ -263,14 +120,37 @@ export const SeoAdminPage: React.FC = () => {
           return;
         }
         setReport(data.report);
+        if (data.report.searchEngines?.googleSearchConsole) {
+          setGscSummary(data.report.searchEngines.googleSearchConsole);
+        }
       } catch {
-        setError('Failed to fetch SEO report.');
+        setError('Network error loading SEO overview.');
       } finally {
         setLoading(false);
       }
     },
-    [isAdmin, adminEmail, auditQuery, auditPage, buildRequestHeaders]
+    [isAdmin, adminEmail, auditQuery, auditFilter, auditPage, buildRequestHeaders]
   );
+
+  const loadGscConfig = useCallback(async () => {
+    if (!isAdmin || !adminEmail) return;
+    setGscLoading(true);
+    try {
+      const headers = await buildRequestHeaders();
+      const res = await fetch(
+        `/api/seo/admin/gsc-config?adminEmail=${encodeURIComponent(adminEmail)}`,
+        { headers, cache: 'no-store' }
+      );
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok && data.gsc) {
+        setGscSummary(data.gsc);
+      }
+    } catch {
+      // Fall back to summary embedded in overview report
+    } finally {
+      setGscLoading(false);
+    }
+  }, [isAdmin, adminEmail, buildRequestHeaders]);
 
   useEffect(() => {
     if (!session.isLoaded) return;
@@ -278,8 +158,9 @@ export const SeoAdminPage: React.FC = () => {
       setLoading(false);
       return;
     }
-    loadAdminReport();
-  }, [session.isLoaded, isSignedIn, isAdmin, loadAdminReport]);
+    void loadAdminReport();
+    void loadGscConfig();
+  }, [session.isLoaded, isSignedIn, isAdmin, loadAdminReport, loadGscConfig]);
 
   const handleRegenerate = async () => {
     if (!adminEmail) return;
@@ -288,46 +169,21 @@ export const SeoAdminPage: React.FC = () => {
       const headers = await buildRequestHeaders({ 'Content-Type': 'application/json' });
       const res = await fetch(
         `/api/seo/admin/regenerate-sitemap?adminEmail=${encodeURIComponent(adminEmail)}`,
-        {
-          method: 'POST',
-          headers,
-        }
+        { method: 'POST', headers }
       );
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.ok) {
-        showToast(data?.message || 'Sitemap regeneration failed');
+        showToast(data?.message || 'Sitemap sync failed');
         return;
       }
       showToast(
-        `Sitemap regenerated (${data.sitemap?.totalUrls || 0} URLs across ${data.sitemap?.pages || 1} files)`
+        `Sitemaps synced (${data.sitemap?.totalUrls || 0} URLs across ${data.sitemap?.pages || 1} files)`
       );
       await loadAdminReport();
     } catch {
-      showToast('Failed to regenerate sitemap');
+      showToast('Failed to sync sitemaps');
     } finally {
       setIsRegenerating(false);
-    }
-  };
-
-  const handleLoadBingStats = async () => {
-    if (!adminEmail) return;
-    setBingLoading(true);
-    try {
-      const headers = await buildRequestHeaders();
-      const res = await fetch(
-        `/api/seo/admin/bing-stats?adminEmail=${encodeURIComponent(adminEmail)}`,
-        { headers, cache: 'no-store' }
-      );
-      const data = await res.json().catch(() => null);
-      if (!data?.stats) {
-        showToast(data?.error || 'Could not load Bing Webmaster stats');
-        return;
-      }
-      setBingStats(data.stats);
-    } catch {
-      showToast('Failed to load Bing Webmaster stats');
-    } finally {
-      setBingLoading(false);
     }
   };
 
@@ -339,18 +195,21 @@ export const SeoAdminPage: React.FC = () => {
 
     setValidating(true);
     setGscResult(null);
+    setInspectorSubmitMsg(null);
     try {
       const headers = await buildRequestHeaders();
-      const url = `/api/seo/admin/validate?u=${encodeURIComponent(target)}&adminEmail=${encodeURIComponent(adminEmail)}`;
-      const res = await fetch(url, { headers, cache: 'no-store' });
+      const res = await fetch(
+        `/api/seo/admin/validate?u=${encodeURIComponent(target)}&adminEmail=${encodeURIComponent(adminEmail)}`,
+        { headers, cache: 'no-store' }
+      );
       const data = await res.json().catch(() => null);
       if (res.ok && data?.ok && data.validation) {
         setValidation(data.validation);
       } else {
-        showToast(data?.message || data?.error || 'Validation failed');
+        showToast(data?.message || data?.error || 'Could not check profile SEO');
       }
     } catch {
-      showToast('Network error during SEO validation');
+      showToast('Network error checking profile SEO');
     } finally {
       setValidating(false);
     }
@@ -361,25 +220,61 @@ export const SeoAdminPage: React.FC = () => {
     const target = inspectUsername.trim().replace(/^@+/, '');
     if (!target) return;
     setValidating(true);
+    setInspectorSubmitMsg(null);
     try {
       const headers = await buildRequestHeaders({ 'Content-Type': 'application/json' });
-      const url = `/api/seo/admin/inspect?adminEmail=${encodeURIComponent(adminEmail)}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ username: target }),
-      });
+      const res = await fetch(
+        `/api/seo/admin/inspect?adminEmail=${encodeURIComponent(adminEmail)}`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ username: target }),
+        }
+      );
       const data = await res.json().catch(() => null);
       if (res.ok && data?.ok) {
         if (data.localValidation) setValidation(data.localValidation);
         setGscResult(data.gsc || null);
       } else {
-        showToast(data?.message || 'Inspection request failed');
+        showToast(data?.message || 'Google inspection failed');
       }
     } catch {
-      showToast('Inspection failed');
+      showToast('Google inspection failed');
     } finally {
       setValidating(false);
+    }
+  };
+
+  const handleAdminSubmitUrl = async (target: string) => {
+    if (!adminEmail || !target) return;
+    const clean = target.trim().replace(/^@+/, '').toLowerCase();
+    setSubmittingUsername(clean);
+    setInspectorSubmitMsg(null);
+    try {
+      const headers = await buildRequestHeaders({ 'Content-Type': 'application/json' });
+      const res = await fetch(
+        `/api/seo/admin/submit?adminEmail=${encodeURIComponent(adminEmail)}`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ username: clean }),
+        }
+      );
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        showToast(data?.message || data?.error || 'Could not submit profile URL');
+        return;
+      }
+      const statusText = data.ping?.status || 'Submitted';
+      showToast(`Pinged @${clean} (${statusText})`);
+      if (activeTab === 'inspector') {
+        setInspectorSubmitMsg(`Submitted @${clean} — IndexNow: ${statusText}`);
+      }
+      void loadAdminReport();
+    } catch {
+      showToast('Network error submitting URL');
+    } finally {
+      setSubmittingUsername(null);
     }
   };
 
@@ -410,12 +305,97 @@ export const SeoAdminPage: React.FC = () => {
     }
   };
 
+  const handleSaveGsc = async (payload: { json?: string; propertyUrl?: string }) => {
+    const headers = await buildRequestHeaders({ 'Content-Type': 'application/json' });
+    const res = await fetch(
+      `/api/seo/admin/gsc-config?adminEmail=${encodeURIComponent(adminEmail)}`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+      }
+    );
+    const data = await res.json().catch(() => null);
+    if (data?.gsc) setGscSummary(data.gsc);
+    if (res.ok && data?.ok) {
+      void loadAdminReport();
+      return {
+        ok: true,
+        warning: data.warning || null,
+        connection: data.connection || null,
+      };
+    }
+    return { ok: false, error: data?.error || data?.message || 'Failed to save credentials.' };
+  };
+
+  const handleTestGsc = async (): Promise<{
+    ok: boolean;
+    connection?: GscConnectionTestResult | null;
+    error?: string;
+  }> => {
+    const headers = await buildRequestHeaders({ 'Content-Type': 'application/json' });
+    const res = await fetch(
+      `/api/seo/admin/gsc-test?adminEmail=${encodeURIComponent(adminEmail)}`,
+      { method: 'POST', headers }
+    );
+    const data = await res.json().catch(() => null);
+    if (data?.gsc) setGscSummary(data.gsc);
+    if (data?.ok) {
+      void loadAdminReport();
+      return { ok: true, connection: data.connection || null };
+    }
+    return {
+      ok: false,
+      connection: data?.connection || null,
+      error: data?.error || data?.message || 'Connection test failed.',
+    };
+  };
+
+  const handleDeleteGsc = async () => {
+    const headers = await buildRequestHeaders();
+    const res = await fetch(
+      `/api/seo/admin/gsc-config?adminEmail=${encodeURIComponent(adminEmail)}`,
+      { method: 'DELETE', headers }
+    );
+    const data = await res.json().catch(() => null);
+    if (data?.gsc) setGscSummary(data.gsc);
+    if (res.ok && data?.ok) {
+      void loadAdminReport();
+      showToast('Stored GSC credentials removed');
+      return true;
+    }
+    showToast(data?.error || 'Could not remove stored credentials');
+    return false;
+  };
+
+  const handleLoadBingStats = async () => {
+    if (!adminEmail) return;
+    setBingLoading(true);
+    try {
+      const headers = await buildRequestHeaders();
+      const res = await fetch(
+        `/api/seo/admin/bing-stats?adminEmail=${encodeURIComponent(adminEmail)}`,
+        { headers, cache: 'no-store' }
+      );
+      const data = await res.json().catch(() => null);
+      if (!data?.stats) {
+        showToast(data?.error || 'Could not load Bing Webmaster stats');
+        return;
+      }
+      setBingStats(data.stats);
+    } catch {
+      showToast('Failed to load Bing Webmaster stats');
+    } finally {
+      setBingLoading(false);
+    }
+  };
+
   const handleInspectBilling = async (e?: React.FormEvent, targetOverride?: string) => {
     if (e) e.preventDefault();
     const target = (targetOverride ?? billingUsername).trim().replace(/^@+/, '').toLowerCase();
     if (!adminEmail) return;
     if (!target) {
-      setBillingError('Enter a creator username to inspect billing.');
+      setBillingError('Enter a creator handle to inspect billing.');
       return;
     }
     setBillingError(null);
@@ -496,733 +476,309 @@ export const SeoAdminPage: React.FC = () => {
     }
   };
 
+  const jumpToInspector = (username: string) => {
+    setInspectUsername(username);
+    setActiveTab('inspector');
+    void handleValidateProfile(undefined, username);
+  };
+
+  const jumpToBilling = (username: string) => {
+    setBillingUsername(username);
+    setActiveTab('billing');
+    void handleInspectBilling(undefined, username);
+  };
+
+  const jumpToProfilesFilter = (filter: ProfileFilter) => {
+    setAuditFilter(filter);
+    setAuditPage(1);
+    setActiveTab('profiles');
+    void loadAdminReport({ filter, page: 1 });
+  };
+
+  // Loading session
   if (!session.isLoaded) {
     return (
       <div className="min-h-screen bg-bg flex items-center justify-center">
-        <RefreshCw className="animate-spin text-muted" size={20} />
+        <Loader2 size={20} className="animate-spin text-muted" />
       </div>
     );
   }
 
+  // Not signed in
   if (!isSignedIn) {
     return (
-      <div className="min-h-screen bg-bg text-ink flex flex-col items-center justify-center p-6">
-        <Card className="max-w-md w-full p-8 text-center flex flex-col items-center gap-4">
-          <ShieldCheck size={28} className="text-muted" />
-          <h1 className="text-[20px] font-semibold text-ink">Sign In Required</h1>
-          <p className="text-[14px] text-muted">
-            Sign in to view your Iveo Search Console status, live Google preview, and indexing diagnostics.
-          </p>
-          <div className="flex items-center gap-2 pt-2">
-            <Button as={Link} to="/login" variant="primary" size="md">
-              Sign in
-            </Button>
-            <Button as={Link} to="/" variant="ghost" size="md">
-              Home
-            </Button>
-          </div>
-        </Card>
+      <div className="min-h-screen bg-bg flex flex-col items-center justify-center px-6 text-center">
+        <Logo size="md" />
+        <h1 className="mt-6 text-[20px] font-semibold text-ink">Sign in required</h1>
+        <p className="mt-2 text-[14px] text-muted max-w-sm">
+          Sign in with the site owner account to access search indexing and site management.
+        </p>
+        <div className="mt-6 flex items-center gap-3">
+          <Button as={Link} to="/sign-in" variant="primary" size="md">
+            Sign in
+          </Button>
+          <Button as={Link} to="/" variant="secondary" size="md">
+            Home
+          </Button>
+        </div>
       </div>
     );
   }
 
-  // Strict owner-only access guard for SEO Health Console
+  // Non-owner guard
   if (!isAdmin) {
     return (
-      <div className="min-h-screen bg-bg text-ink flex flex-col items-center justify-center p-6">
-        <Card className="max-w-md w-full p-8 text-center flex flex-col items-center gap-4">
-          <ShieldCheck size={28} className="text-muted" />
-          <h1 className="text-[20px] font-semibold text-ink">Owner Access Only</h1>
-          <p className="text-[14px] text-muted">
-            The SEO Health Console is restricted to site owners. You can check your own Live Profile SEO directly in Dashboard Settings.
-          </p>
-          <div className="flex items-center gap-2 pt-2">
-            <Button as={Link} to="/dashboard/settings" variant="primary" size="md">
-              Go to Settings
-            </Button>
-            <Button as={Link} to="/" variant="ghost" size="md">
-              Home
-            </Button>
-          </div>
-        </Card>
+      <div className="min-h-screen bg-bg flex flex-col items-center justify-center px-6 text-center">
+        <Logo size="md" />
+        <h1 className="mt-6 text-[20px] font-semibold text-ink">Owner access only</h1>
+        <p className="mt-2 text-[14px] text-muted max-w-sm">
+          Manage search visibility and previews for your own page from Dashboard Settings.
+        </p>
+        <div className="mt-6 flex items-center gap-3">
+          <Button as={Link} to="/dashboard/settings" variant="primary" size="md">
+            Open settings
+          </Button>
+          <Button as={Link} to="/" variant="secondary" size="md">
+            Home
+          </Button>
+        </div>
       </div>
     );
   }
 
-  // Admin SEO Health Console
-  const recentEvents = report?.searchEngines?.recentSubmissions || [];
-  const visibleEvents = showAllEvents ? recentEvents : recentEvents.slice(0, 5);
-  const pagination = report?.profilesPagination;
+  const canonicalDomain = report?.canonicalDomain || 'https://iveo.site';
 
   return (
-    <div className="min-h-screen bg-bg text-ink flex flex-col overflow-x-hidden">
-      <header className="sticky top-0 z-30 min-h-14 py-2 border-b border-border bg-surface">
-        <Container className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Logo tone="light" size="md" compactMobile />
-            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-surface-2 border border-border text-[11px] font-mono text-muted truncate">
-              SEO Health Console
-            </span>
+    <div className="min-h-screen bg-bg text-ink flex flex-col">
+      {/* Clean 3-zone top bar */}
+      <header className="sticky top-0 z-30 bg-bg/95 backdrop-blur border-b border-divider">
+        <Container className="max-w-[1160px] h-14 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-6 min-w-0">
+            <Link to="/" className="shrink-0" aria-label="Iveo home">
+              <Logo size="sm" />
+            </Link>
+
+            <nav
+              className="hidden md:flex items-center gap-5"
+              aria-label="SEO console sections"
+            >
+              {NAV_TABS.map((tab) => {
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`h-14 text-[13.5px] font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'border-ink text-ink'
+                        : 'border-transparent text-muted hover:text-ink'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </nav>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-3 shrink-0">
             <Button
-              variant="secondary"
+              type="button"
+              variant="primary"
               size="sm"
-              onClick={handleRegenerate}
+              onClick={() => void handleRegenerate()}
               disabled={isRegenerating}
-              className="gap-1.5 whitespace-nowrap !h-7 !min-h-0 !px-2.5 !text-[12px] !rounded-[7px]"
+              className="whitespace-nowrap"
             >
-              <RefreshCw size={12} className={isRegenerating ? 'animate-spin' : ''} />
-              <span className="hidden sm:inline">
-                {isRegenerating ? 'Syncing...' : 'Regenerate & Ping'}
-              </span>
-              <span className="sm:hidden">Sync</span>
+              {isRegenerating ? (
+                <Loader2 size={13.5} className="animate-spin" />
+              ) : (
+                <RefreshCw size={13.5} />
+              )}
+              <span className="hidden sm:inline">Sync sitemaps</span>
             </Button>
-            <Button
-              as={Link}
-              to="/dashboard"
-              variant="ghost"
-              size="sm"
-              className="gap-1 whitespace-nowrap !h-7 !min-h-0 !px-2.5 !text-[12px] !rounded-[7px]"
+
+            <Link
+              to="/dashboard/settings"
+              className="inline-flex items-center gap-1.5 text-[13px] font-medium text-muted hover:text-ink transition-colors whitespace-nowrap"
             >
-              <ArrowLeft size={12} />
-              <span>Dashboard</span>
-            </Button>
+              <ArrowLeft size={14} />
+              <span className="hidden sm:inline">Dashboard</span>
+            </Link>
           </div>
         </Container>
+
+        {/* Mobile scrollable tabs */}
+        <div className="md:hidden border-t border-divider overflow-x-auto">
+          <Container className="flex items-center gap-5">
+            {NAV_TABS.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`py-2.5 text-[13px] font-medium border-b-2 whitespace-nowrap cursor-pointer ${
+                    active
+                      ? 'border-ink text-ink'
+                      : 'border-transparent text-muted'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </Container>
+        </div>
       </header>
 
-      <main className="flex-1 py-6 sm:py-8">
-        <Container className="flex flex-col gap-4 max-w-[1040px]">
-          {loading && !report ? (
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              {[0, 1, 2, 3].map((i) => (
-                <Card key={i} className="h-20 animate-pulse bg-surface">
-                  <div className="h-full w-full" />
-                </Card>
-              ))}
+      <main className="flex-1 py-8">
+        <Container className="max-w-[1160px] flex flex-col gap-7">
+          {/* Page heading row */}
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+            <div>
+              <h1 className="text-[22px] sm:text-[24px] font-semibold tracking-tight text-ink leading-tight">
+                {activeTab === 'overview' && 'SEO overview'}
+                {activeTab === 'profiles' && 'Profile audit'}
+                {activeTab === 'inspector' && 'URL inspector'}
+                {activeTab === 'integrations' && 'Search integrations'}
+                {activeTab === 'billing' && 'Billing inspector'}
+              </h1>
+              <p className="mt-1 text-[13.5px] text-muted">
+                {activeTab === 'overview' &&
+                  'Live indexability, crawl endpoints, and recent search engine activity.'}
+                {activeTab === 'profiles' &&
+                  'Review indexability status, metadata coverage, and quick actions across all creators.'}
+                {activeTab === 'inspector' &&
+                  'Inspect HTTP status, robots rules, Google coverage, and search previews for any handle.'}
+                {activeTab === 'integrations' &&
+                  'Manage Google Search Console credentials, Bing Webmaster stats, and IndexNow.'}
+                {activeTab === 'billing' &&
+                  'Inspect creator subscription lifecycle state and apply owner overrides.'}
+              </p>
             </div>
-          ) : error ? (
-            <Card className="p-6 text-center text-[14px] text-red-600">{error}</Card>
+
+            {report?.generatedAt && (
+              <div className="flex items-center gap-3 text-[12px] text-muted shrink-0">
+                <span className="font-mono tabular-nums">
+                  Updated {formatShortDateTime(report.generatedAt)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void loadAdminReport()}
+                  disabled={loading}
+                  className="hover:text-ink transition-colors cursor-pointer disabled:opacity-50"
+                  aria-label="Refresh report"
+                >
+                  <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {error && (
+            <div className="py-3 border-y border-[#B3261E]/25 text-[13px] text-[#B3261E]" role="alert">
+              {error}
+            </div>
+          )}
+
+          {loading && !report ? (
+            <div className="py-20 flex items-center justify-center gap-2 text-[13.5px] text-muted">
+              <Loader2 size={16} className="animate-spin" />
+              <span>Loading search console…</span>
+            </div>
           ) : report ? (
             <>
-              {/* Compact 4-tile summary row */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                <Card className="p-3.5 flex flex-col gap-0.5 min-w-0">
-                  <span className="text-[11px] font-medium text-muted uppercase tracking-wider truncate">
-                    Indexable
-                  </span>
-                  <span className="text-[22px] font-semibold text-ink leading-tight">
-                    {report.metrics.indexableProfiles}
-                  </span>
-                  <span className="text-[11.5px] text-muted truncate">
-                    of {report.metrics.totalProfiles} creators
-                  </span>
-                </Card>
+              {activeTab === 'overview' && (
+                <AdminOverviewTab
+                  report={report}
+                  onInspectProfile={jumpToInspector}
+                  onFilterProfiles={jumpToProfilesFilter}
+                  onRegenerate={() => void handleRegenerate()}
+                  isRegenerating={isRegenerating}
+                />
+              )}
 
-                <Card className="p-3.5 flex flex-col gap-0.5 min-w-0">
-                  <span className="text-[11px] font-medium text-muted uppercase tracking-wider truncate">
-                    Sitemap URLs
-                  </span>
-                  <span className="text-[22px] font-semibold text-ink leading-tight">
-                    {report.sitemap.totalUrls}
-                  </span>
-                  <a
-                    href="/sitemap.xml"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-[11.5px] text-ink underline underline-offset-2 inline-flex items-center gap-1 truncate"
-                  >
-                    <span>
-                      {report.sitemap.pages} {report.sitemap.pages === 1 ? 'file' : 'files'}
-                    </span>
-                    <ExternalLink size={10} />
-                  </a>
-                </Card>
+              {activeTab === 'profiles' && (
+                <AdminProfilesTab
+                  report={report}
+                  query={auditQuery}
+                  filter={auditFilter}
+                  loading={loading}
+                  onQueryChange={setAuditQuery}
+                  onFilterChange={(f) => {
+                    setAuditFilter(f);
+                    setAuditPage(1);
+                    void loadAdminReport({ filter: f, page: 1 });
+                  }}
+                  onSearchSubmit={(e) => {
+                    e.preventDefault();
+                    setAuditPage(1);
+                    void loadAdminReport({ q: auditQuery, page: 1 });
+                  }}
+                  onPageChange={(p) => {
+                    setAuditPage(p);
+                    void loadAdminReport({ page: p });
+                  }}
+                  onInspect={jumpToInspector}
+                  onSubmitUrl={(u) => void handleAdminSubmitUrl(u)}
+                  submittingUsername={submittingUsername}
+                  onOpenBilling={jumpToBilling}
+                  onResetBackground={(u) => void handleModerateBackground(u)}
+                  moderatingUsername={moderatingUsername}
+                />
+              )}
 
-                <Card className="p-3.5 flex flex-col gap-0.5 min-w-0">
-                  <span className="text-[11px] font-medium text-muted uppercase tracking-wider truncate">
-                    Excluded
-                  </span>
-                  <span className="text-[22px] font-semibold text-ink leading-tight">
-                    {report.metrics.nonIndexableProfiles}
-                  </span>
-                  <span className="text-[11.5px] text-muted truncate">
-                    Private or hidden
-                  </span>
-                </Card>
+              {activeTab === 'inspector' && (
+                <AdminInspectorTab
+                  username={inspectUsername}
+                  onUsernameChange={setInspectUsername}
+                  validating={validating}
+                  submitting={submittingUsername === inspectUsername.trim().replace(/^@+/, '').toLowerCase()}
+                  validation={validation}
+                  gscResult={gscResult}
+                  submitMessage={inspectorSubmitMsg}
+                  onValidate={handleValidateProfile}
+                  onInspectGsc={() => void handleInspectGsc()}
+                  onSubmitUrl={(u) => void handleAdminSubmitUrl(u)}
+                  canonicalDomain={canonicalDomain}
+                />
+              )}
 
-                <Card className="p-3.5 flex flex-col gap-0.5 min-w-0">
-                  <span className="text-[11px] font-medium text-muted uppercase tracking-wider truncate">
-                    Missing Bio
-                  </span>
-                  <span className="text-[22px] font-semibold text-ink leading-tight">
-                    {report.metrics.missingBioCount}
-                  </span>
-                  <span className="text-[11.5px] text-muted truncate">
-                    Auto SEO fallback
-                  </span>
-                </Card>
-              </div>
+              {activeTab === 'integrations' && (
+                <AdminIntegrationsTab
+                  gscSummary={gscSummary || report.searchEngines.googleSearchConsole || null}
+                  gscLoading={gscLoading}
+                  onSaveGsc={handleSaveGsc}
+                  onTestGsc={handleTestGsc}
+                  onDeleteGsc={handleDeleteGsc}
+                  bingConfigured={report.searchEngines.bingConfigured}
+                  bingStats={bingStats}
+                  bingLoading={bingLoading}
+                  onLoadBingStats={() => void handleLoadBingStats()}
+                  indexNow={{
+                    configured: report.searchEngines.indexNowConfigured,
+                    keyFileUrl: report.searchEngines.indexNow?.keyFileUrl || null,
+                    source: report.searchEngines.indexNow?.source,
+                  }}
+                  canonicalDomain={canonicalDomain}
+                />
+              )}
 
-              {/* (a) Validator (open by default) */}
-              <AccordionSection
-                title="Live Profile SEO & Snippet Validator"
-                icon={<Search size={16} />}
-                statusText={
-                  validation
-                    ? validation.indexable
-                      ? `@${validation.username} · Indexable`
-                      : `@${validation.username} · ${validation.reason}`
-                    : 'Ready'
-                }
-                statusTone={
-                  validation ? (validation.indexable ? 'ok' : 'warn') : 'muted'
-                }
-                open={openValidator}
-                onToggle={() => setOpenValidator((v) => !v)}
-              >
-                <div className="flex flex-col gap-3">
-                  <form
-                    onSubmit={(e) => handleValidateProfile(e)}
-                    className="flex flex-col sm:flex-row sm:items-center gap-2"
-                  >
-                    <div className="relative flex-1 min-w-0">
-                      <Search
-                        size={14}
-                        className="absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
-                      />
-                      <input
-                        type="text"
-                        value={inspectUsername}
-                        onChange={(e) => setInspectUsername(e.target.value)}
-                        placeholder="Enter handle (e.g. maya or @maya)"
-                        aria-label="Username to validate"
-                        className="w-full h-8 pl-8 pr-3 bg-surface border border-border rounded-lg text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-ink"
-                      />
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <Button
-                        type="submit"
-                        variant="primary"
-                        size="sm"
-                        disabled={validating}
-                        className="!h-8 !min-h-0 !px-2.5 !text-[12px] !rounded-[7px] whitespace-nowrap"
-                      >
-                        {validating ? 'Checking...' : 'Validate SEO'}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        onClick={handleInspectGsc}
-                        disabled={validating}
-                        className="!h-8 !min-h-0 !px-2.5 !text-[12px] !rounded-[7px] whitespace-nowrap"
-                      >
-                        GSC Inspect
-                      </Button>
-                    </div>
-                  </form>
-
-                  {validation && (
-                    <div className="flex flex-col gap-2.5 pt-2 border-t border-border">
-                      <div className="flex flex-wrap items-center gap-2 text-[12px]">
-                        <span
-                          className={`inline-flex items-center gap-1 font-medium ${
-                            validation.indexable ? 'text-emerald-700' : 'text-amber-700'
-                          }`}
-                        >
-                          {validation.indexable ? (
-                            <CheckCircle2 size={13} />
-                          ) : (
-                            <AlertTriangle size={13} />
-                          )}
-                          <span>
-                            {validation.indexable
-                              ? 'Indexable'
-                              : `Not Indexable (${validation.reason})`}
-                          </span>
-                        </span>
-                        <span className="px-2 py-0.5 rounded bg-surface-2 border border-border font-mono text-ink">
-                          HTTP {validation.httpStatus}
-                        </span>
-                        {validation.robotsDirective && (
-                          <span className="px-2 py-0.5 rounded bg-surface-2 border border-border font-mono text-muted">
-                            {validation.robotsDirective}
-                          </span>
-                        )}
-                      </div>
-
-                      {validation.title && (
-                        <div className="p-3.5 rounded-xl border border-border bg-white dark:bg-neutral-950 min-w-0">
-                          <span className="text-[11px] font-mono text-muted block mb-1">
-                            Google Search Snippet Preview
-                          </span>
-                          <div className="text-[12px] text-[#202124] dark:text-neutral-300 truncate">
-                            {validation.canonical || `https://iveo.site/@${validation.username}`}
-                          </div>
-                          <div className="text-[16px] text-[#1a0dab] dark:text-blue-400 font-medium leading-snug mt-0.5 break-words">
-                            {validation.title}
-                          </div>
-                          <p className="text-[12.5px] text-[#4d5156] dark:text-neutral-400 mt-1 leading-snug break-words">
-                            {validation.description}
-                          </p>
-                        </div>
-                      )}
-
-                      {validation.issues.length > 0 && (
-                        <ul className="flex flex-col gap-1">
-                          {validation.issues.map((issue, idx) => (
-                            <li
-                              key={`${issue.code}-${idx}`}
-                              className="text-[12px] flex items-start gap-2 text-muted"
-                            >
-                              {issue.severity === 'error' ? (
-                                <XCircle size={14} className="text-red-500 shrink-0 mt-0.5" />
-                              ) : (
-                                <AlertTriangle size={14} className="text-amber-500 shrink-0 mt-0.5" />
-                              )}
-                              <span>{issue.message}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-
-                      {gscResult && (
-                        <div className="p-3 rounded-lg bg-surface-2 border border-border text-[12px]">
-                          <span className="font-semibold text-ink block">
-                            Google Search Console Status:
-                          </span>
-                          <span
-                            className={
-                              gscResult.configured && !gscResult.ok
-                                ? 'text-red-600'
-                                : 'text-muted'
-                            }
-                          >
-                            {!gscResult.configured
-                              ? gscResult.error ||
-                                'GSC Service Account not configured (local validation active).'
-                              : gscResult.ok
-                                ? `${gscResult.verdict || gscResult.coverageState || 'Inspected'}${
-                                    gscResult.coverageState && gscResult.verdict
-                                      ? ` (${gscResult.coverageState})`
-                                      : ''
-                                  }${gscResult.lastCrawlTime ? ` · Last crawl: ${gscResult.lastCrawlTime}` : ''}`
-                                : gscResult.error || 'Google Search Console inspection failed'}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </AccordionSection>
-
-              {/* (b) Sitemaps & Events */}
-              <AccordionSection
-                title="Sitemaps & Submission Events"
-                icon={<Activity size={16} />}
-                statusText={`${report.sitemap.totalUrls} URLs · ${recentEvents.length} events`}
-                open={openSitemaps}
-                onToggle={() => setOpenSitemaps((v) => !v)}
-              >
-                <div className="flex flex-col gap-3">
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 p-3 rounded-xl bg-surface-2 border border-border text-[12px] font-mono">
-                    <a
-                      href="/robots.txt"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline text-ink"
-                    >
-                      robots.txt
-                    </a>
-                    <a
-                      href="/sitemap.xml"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline text-ink"
-                    >
-                      sitemap.xml
-                    </a>
-                    <a
-                      href="/sitemap-pages.xml"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline text-ink"
-                    >
-                      sitemap-pages.xml
-                    </a>
-                    <a
-                      href="/sitemap-profiles.xml"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline text-ink"
-                    >
-                      sitemap-profiles.xml
-                    </a>
-                    <a
-                      href="/llms.txt"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline text-ink"
-                    >
-                      llms.txt
-                    </a>
-                  </div>
-
-                  {recentEvents.length === 0 ? (
-                    <p className="text-[12.5px] text-muted">No submission events logged yet.</p>
-                  ) : (
-                    <div className="flex flex-col gap-1.5 text-[12px]">
-                      {visibleEvents.map((sub, i) => (
-                        <div
-                          key={`${sub.engine}-${sub.timestamp}-${i}`}
-                          className="flex items-center justify-between gap-2 py-1 border-b border-border/50 last:border-b-0 text-muted min-w-0"
-                        >
-                          <div className="min-w-0 truncate">
-                            <span className="font-mono text-ink mr-2">{sub.engine}</span>
-                            {sub.detail && <span className="text-muted">{sub.detail}</span>}
-                          </div>
-                          <span className="font-mono text-[11px] shrink-0">{sub.status}</span>
-                        </div>
-                      ))}
-                      {recentEvents.length > 5 && (
-                        <button
-                          type="button"
-                          onClick={() => setShowAllEvents((v) => !v)}
-                          className="text-[12px] font-medium text-ink underline self-start pt-1 cursor-pointer"
-                        >
-                          {showAllEvents
-                            ? 'Show less'
-                            : `Show more (${recentEvents.length - 5})`}
-                        </button>
-                      )}
-                    </div>
-                  )}
-
-                  {report.searchEngines?.bingConfigured && (
-                    <div className="pt-2.5 border-t border-border flex flex-col gap-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[12px] font-semibold text-ink">
-                          Bing Webmaster API
-                        </span>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          onClick={handleLoadBingStats}
-                          disabled={bingLoading}
-                          className="!h-7 !min-h-0 !px-2.5 !text-[11.5px] !rounded-[7px]"
-                        >
-                          {bingLoading ? 'Fetching…' : 'Fetch Bing Stats'}
-                        </Button>
-                      </div>
-                      {bingStats && (
-                        <div className="p-2.5 rounded-lg bg-surface-2 border border-border text-[12px] text-muted">
-                          <div>
-                            Feeds: <strong className="text-ink">{bingStats.feeds?.length ?? 0}</strong> ·
-                            Crawl days: <strong className="text-ink">{bingStats.crawlStats?.length ?? 0}</strong> ·
-                            Traffic points: <strong className="text-ink">{bingStats.trafficStats?.length ?? 0}</strong>
-                          </div>
-                          {bingStats.error && (
-                            <p className="mt-1 text-amber-700">{bingStats.error}</p>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </AccordionSection>
-
-              {/* (d) Indexability Audit (searchable & paginated) */}
-              <AccordionSection
-                title="Public Profile Indexability Audit"
-                icon={<FileCode2 size={16} />}
-                statusText={`${pagination?.total ?? report.profiles.length} total`}
-                open={openAudit}
-                onToggle={() => setOpenAudit((v) => !v)}
-              >
-                <div className="flex flex-col gap-3">
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      setAuditPage(1);
-                      loadAdminReport({ q: auditQuery, page: 1 });
-                    }}
-                    className="flex items-center gap-2"
-                  >
-                    <input
-                      type="text"
-                      value={auditQuery}
-                      onChange={(e) => setAuditQuery(e.target.value)}
-                      placeholder="Filter by handle, display name, or reason..."
-                      aria-label="Filter profile audit"
-                      className="flex-1 min-w-0 h-8 px-3 bg-surface border border-border rounded-lg text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-ink"
-                    />
-                    <Button
-                      type="submit"
-                      variant="secondary"
-                      size="sm"
-                      className="!h-8 !min-h-0 !px-3 !text-[12px] !rounded-[7px] shrink-0"
-                    >
-                      Search
-                    </Button>
-                  </form>
-
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse text-[12.5px]">
-                      <thead>
-                        <tr className="border-b border-border text-muted font-medium">
-                          <th className="py-2 pr-3">Handle</th>
-                          <th className="py-2 pr-3">Display Name</th>
-                          <th className="py-2 pr-3">Status</th>
-                          <th className="py-2 pr-3">Indexability</th>
-                          <th className="py-2 text-right">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border/70">
-                        {report.profiles.map((p) => (
-                          <tr key={p.username} className="hover:bg-surface-2/60">
-                            <td className="py-2 pr-3 font-mono text-ink">
-                              <a
-                                href={`/@${encodeURIComponent(p.username)}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="hover:underline"
-                              >
-                                /@{p.username}
-                              </a>
-                            </td>
-                            <td className="py-2 pr-3 text-ink max-w-[160px] truncate">
-                              {p.displayName}
-                            </td>
-                            <td className="py-2 pr-3 capitalize text-muted">{p.status}</td>
-                            <td className="py-2 pr-3">
-                              {p.indexable ? (
-                                <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
-                                  <CheckCircle2 size={12} /> Indexable
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 text-amber-700">
-                                  <AlertTriangle size={12} /> {p.reason}
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-2 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setInspectUsername(p.username);
-                                    setOpenValidator(true);
-                                    handleValidateProfile(undefined, p.username);
-                                  }}
-                                  className="px-2 py-0.5 text-[11px] font-medium text-ink rounded border border-border bg-surface hover:bg-surface-2 cursor-pointer"
-                                >
-                                  Check
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setBillingUsername(p.username);
-                                    setOpenBilling(true);
-                                    handleInspectBilling(undefined, p.username);
-                                  }}
-                                  className="px-2 py-0.5 text-[11px] font-medium text-ink rounded border border-border bg-surface hover:bg-surface-2 cursor-pointer"
-                                >
-                                  Billing
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={moderatingUsername === p.username}
-                                  onClick={() => handleModerateBackground(p.username)}
-                                  className="px-2 py-0.5 text-[11px] font-medium text-muted hover:text-ink rounded border border-border bg-surface hover:bg-surface-2 cursor-pointer"
-                                >
-                                  {moderatingUsername === p.username ? '...' : 'Reset BG'}
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-
-                  {pagination && pagination.totalPages > 1 && (
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-border text-[12px] text-muted">
-                      <span>
-                        Page {pagination.page} of {pagination.totalPages} ({pagination.total} profiles)
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          disabled={pagination.page <= 1}
-                          onClick={() => {
-                            const nextP = Math.max(1, pagination.page - 1);
-                            setAuditPage(nextP);
-                            loadAdminReport({ page: nextP });
-                          }}
-                          className="!h-7 !min-h-0 !px-2.5 !text-[11.5px] !rounded-[6px]"
-                        >
-                          Prev
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          disabled={pagination.page >= pagination.totalPages}
-                          onClick={() => {
-                            const nextP = Math.min(pagination.totalPages, pagination.page + 1);
-                            setAuditPage(nextP);
-                            loadAdminReport({ page: nextP });
-                          }}
-                          className="!h-7 !min-h-0 !px-2.5 !text-[11.5px] !rounded-[6px]"
-                        >
-                          Next
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </AccordionSection>
-
-              {/* (e) Billing & Subscription Inspector (collapsed by default) */}
-              <AccordionSection
-                id="billing-inspector"
-                title="Billing & Subscription Inspector"
-                icon={<CreditCard size={16} />}
-                statusText={billingData ? `@${billingData.username}` : 'Admin Lookup'}
-                open={openBilling}
-                onToggle={() => setOpenBilling((v) => !v)}
-              >
-                <div className="flex flex-col gap-3.5">
-                  <form
-                    onSubmit={(e) => handleInspectBilling(e)}
-                    className="flex flex-col sm:flex-row sm:items-center gap-2"
-                  >
-                    <input
-                      type="text"
-                      value={billingUsername}
-                      onChange={(e) => setBillingUsername(e.target.value)}
-                      placeholder="Enter creator handle to inspect billing (e.g. maya)"
-                      aria-label="Username for billing inspection"
-                      className="flex-1 min-w-0 h-8 px-3 bg-surface border border-border rounded-lg text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-ink"
-                    />
-                    <Button
-                      type="submit"
-                      variant="primary"
-                      size="sm"
-                      disabled={billingLoading}
-                      className="!h-8 !min-h-0 !px-3 !text-[12px] !rounded-[7px] whitespace-nowrap"
-                    >
-                      {billingLoading ? 'Loading...' : 'Inspect Billing'}
-                    </Button>
-                  </form>
-
-                  {billingError && (
-                    <p className="text-[12px] text-[#B3261E] font-medium" role="alert">
-                      {billingError}
-                    </p>
-                  )}
-
-                  {billingData && (
-                    <div className="flex flex-col gap-3 pt-2 border-t border-border text-[13px]">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="px-2 py-0.5 rounded bg-surface-2 border border-border font-mono text-[11.5px] text-ink">
-                          @{billingData.username}
-                        </span>
-                        <span className="px-2 py-0.5 rounded bg-surface-2 border border-border text-[11.5px] font-medium text-ink">
-                          Plan: {billingData.plan} ({billingData.planSource})
-                        </span>
-                        <span className="px-2 py-0.5 rounded bg-surface-2 border border-border text-[11.5px] font-mono text-ink">
-                          State: {billingData.lifecycleState}
-                        </span>
-                        {billingData.gracePeriod?.inGracePeriod && (
-                          <span className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[11.5px]">
-                            Grace Period: {billingData.gracePeriod.daysRemaining}d left
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <select
-                          value={billingCycle}
-                          onChange={(e) => setBillingCycle(e.target.value as 'monthly' | 'yearly')}
-                          aria-label="Billing cycle for activation"
-                          className="h-7 px-2 bg-surface border border-border rounded-[6px] text-[11.5px] text-ink focus-visible:outline-2 focus-visible:outline-ink"
-                        >
-                          <option value="monthly">Monthly</option>
-                          <option value="yearly">Yearly</option>
-                        </select>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          disabled={billingLoading}
-                          onClick={() => handleReconcileBilling('activate_paid')}
-                          className="!h-7 !min-h-0 !px-2.5 !text-[11.5px] !rounded-[6px]"
-                        >
-                          Activate Paid Pro
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          disabled={billingLoading}
-                          onClick={() => handleReconcileBilling('grant_grace_period')}
-                          className="!h-7 !min-h-0 !px-2.5 !text-[11.5px] !rounded-[6px]"
-                        >
-                          Grant 3-Day Grace
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          disabled={billingLoading}
-                          onClick={() => handleReconcileBilling('expire_now')}
-                          className="!h-7 !min-h-0 !px-2.5 !text-[11.5px] !rounded-[6px]"
-                        >
-                          Mark Expired
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="destructive"
-                          size="sm"
-                          disabled={billingLoading}
-                          onClick={() => handleReconcileBilling('cancel_immediate')}
-                          className="!h-7 !min-h-0 !px-2.5 !text-[11.5px] !rounded-[6px]"
-                        >
-                          Cancel Immediate
-                        </Button>
-                      </div>
-
-                      {Array.isArray(billingData.auditLogs) && billingData.auditLogs.length > 0 && (
-                        <div className="rounded-xl border border-border bg-surface-2/40 p-3 flex flex-col gap-1.5 max-h-40 overflow-y-auto text-[12px]">
-                          <span className="font-semibold text-ink">
-                            Audit Log ({billingData.auditLogs.length})
-                          </span>
-                          {billingData.auditLogs.slice(0, 8).map((log: any) => (
-                            <div
-                              key={log.id}
-                              className="flex items-center justify-between gap-2 text-muted"
-                            >
-                              <span className="truncate">
-                                [{log.actor}] {log.action}: {log.fromState} -&gt; {log.toState}
-                              </span>
-                              <span className="font-mono text-[11px] shrink-0">
-                                {String(log.createdAt || '').slice(0, 10)}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </AccordionSection>
+              {activeTab === 'billing' && (
+                <AdminBillingTab
+                  billingUsername={billingUsername}
+                  onBillingUsernameChange={setBillingUsername}
+                  billingCycle={billingCycle}
+                  onBillingCycleChange={setBillingCycle}
+                  billingLoading={billingLoading}
+                  billingError={billingError}
+                  billingData={billingData}
+                  onInspectBilling={handleInspectBilling}
+                  onReconcileBilling={(action) => void handleReconcileBilling(action)}
+                />
+              )}
             </>
           ) : null}
         </Container>

@@ -123,11 +123,17 @@ export function selectFresherProfile<T extends Record<string, any>>(
   return { profile: localProf || null, cameFromFirebase: false };
 }
 
+export interface MergeProfileOptions {
+  allowPrivilegedFields?: boolean;
+}
+
 export function mergeProfileForSave(
   existing: Record<string, any> | null | undefined,
   incoming: ProfileSaveInput,
-  isPrivilegedEmail: boolean
+  isPrivilegedEmail: boolean,
+  options: MergeProfileOptions = {}
 ): MergedProfileSave {
+  const allowPrivilegedFields = Boolean(options.allowPrivilegedFields);
   const cleanUsername = (incoming.username || '').replace(/^@+/, '').toLowerCase().trim();
   const prev = existing || {};
 
@@ -136,19 +142,19 @@ export function mergeProfileForSave(
       ? String(prev.userId)
       : incoming.userId || 'owner';
 
-  const primaryEmail =
-    incoming.primaryEmail !== undefined
+  const primaryEmail = allowPrivilegedFields
+    ? incoming.primaryEmail !== undefined
       ? incoming.primaryEmail
-      : (prev.primaryEmail ?? null);
+      : (prev.primaryEmail ?? null)
+    : (prev.primaryEmail ?? incoming.primaryEmail ?? null);
 
-  const createdAt: string =
-    prev.createdAt ||
-    prev.claimedAt ||
-    incoming.createdAt ||
-    new Date().toISOString();
+  const createdAt: string = allowPrivilegedFields
+    ? prev.createdAt || prev.claimedAt || incoming.createdAt || new Date().toISOString()
+    : prev.createdAt || prev.claimedAt || new Date().toISOString();
 
-  const mergedSubscription: SubscriptionRecord | null =
-    incoming.subscription === null
+  const mergedSubscription: SubscriptionRecord | null = !allowPrivilegedFields
+    ? (prev.subscription ?? null)
+    : incoming.subscription === null
       ? null
       : incoming.subscription
         ? {
@@ -182,37 +188,60 @@ export function mergeProfileForSave(
           }
         : (prev.subscription ?? null);
 
-  const rawPlan =
-    incoming.plan !== undefined ? incoming.plan : (prev.plan || 'free');
+  const rawPlan = allowPrivilegedFields
+    ? (incoming.plan !== undefined ? incoming.plan : (prev.plan || 'free'))
+    : (prev.plan || 'free');
   const plan = isPrivilegedEmail || rawPlan === 'pro' ? 'pro' : 'free';
 
-  const status: MergedProfileSave['status'] =
-    incoming.status !== undefined
-      ? incoming.status
+  const prevStatus: MergedProfileSave['status'] =
+    prev.status || (prev.isPublished === false ? 'unpublished' : 'active');
+  const allowedClientStatuses = new Set<MergedProfileSave['status']>([
+    'active',
+    'private',
+    'unpublished',
+  ]);
+  const incomingStatusAllowed =
+    incoming.status !== undefined &&
+    (allowPrivilegedFields ||
+      (allowedClientStatuses.has(incoming.status) &&
+        prevStatus !== 'suspended' &&
+        prevStatus !== 'deleted' &&
+        prevStatus !== 'deleted_pending'));
+
+  const status: MergedProfileSave['status'] = incomingStatusAllowed
+    ? incoming.status!
+    : !allowPrivilegedFields &&
+        (prevStatus === 'suspended' || prevStatus === 'deleted' || prevStatus === 'deleted_pending')
+      ? prevStatus
       : incoming.isPublished === false
         ? 'unpublished'
         : incoming.isPublished === true
           ? 'active'
-          : prev.status || (prev.isPublished === false ? 'unpublished' : 'active');
+          : prevStatus;
 
   const isPublished =
-    incoming.isPublished !== undefined
-      ? incoming.isPublished
-      : status === 'active';
+    !allowPrivilegedFields &&
+    (status === 'suspended' || status === 'deleted' || status === 'deleted_pending')
+      ? false
+      : incoming.isPublished !== undefined
+        ? incoming.isPublished
+        : status === 'active';
 
-  const deletedAt: string | null =
-    status === 'deleted_pending'
+  const deletedAt: string | null = allowPrivilegedFields
+    ? status === 'deleted_pending'
       ? (incoming.deletedAt !== undefined ? incoming.deletedAt : (prev.deletedAt ?? null))
       : incoming.deletedAt !== undefined
         ? incoming.deletedAt
-        : null;
+        : null
+    : (prev.deletedAt ?? null);
 
-  const purgeAt: string | null =
-    status === 'deleted_pending'
+  const purgeAt: string | null = allowPrivilegedFields
+    ? status === 'deleted_pending'
       ? (incoming.purgeAt !== undefined ? incoming.purgeAt : (prev.purgeAt ?? null))
       : incoming.purgeAt !== undefined
         ? incoming.purgeAt
-        : null;
+        : null
+    : (prev.purgeAt ?? null);
 
   const avatarUrl =
     incoming.avatarUrl !== undefined ? incoming.avatarUrl : (prev.avatarUrl ?? null);

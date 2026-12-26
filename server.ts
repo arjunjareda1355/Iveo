@@ -412,6 +412,7 @@ async function startServer() {
   app.post('/api/seo/admin/regenerate-sitemap', dbHandlers.handleSeoAdminRegenerate);
   app.get('/api/seo/admin/validate', dbHandlers.handleSeoAdminValidate);
   app.post('/api/seo/admin/inspect', dbHandlers.handleSeoAdminInspect);
+  app.post('/api/seo/admin/submit', dbHandlers.handleSeoAdminSubmit);
   app.post('/api/seo/admin/moderate-background', dbHandlers.handleSeoAdminModerateBackground);
   app.get('/api/seo/admin/bing-stats', dbHandlers.handleSeoAdminBingStats);
   app.get('/api/seo/admin/gsc-config', dbHandlers.handleSeoAdminGetGscConfig);
