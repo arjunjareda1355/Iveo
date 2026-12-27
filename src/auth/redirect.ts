@@ -27,7 +27,7 @@ export function safeRedirectPath(input: string | null | undefined): string | nul
 
   let trimmed = input.trim();
 
-  // Length check (allow long OAuth consent URLs with PKCE & state parameters)
+  // Hard cap (allows long OAuth consent URLs with PKCE & state parameters)
   if (trimmed.length === 0 || trimmed.length > 2048) {
     return null;
   }
@@ -55,14 +55,17 @@ export function safeRedirectPath(input: string | null | undefined): string | nul
           externalAbsoluteTarget = url.toString();
         }
       } else {
-        const allowedProtocol =
-          targetHost === 'localhost' || targetHost === '127.0.0.1' || targetHost.endsWith('.localhost')
-            ? url.protocol === 'http:' || url.protocol === 'https:'
-            : url.protocol === 'https:';
+        const isLocalTarget =
+          targetHost === 'localhost' || targetHost === '127.0.0.1' || targetHost.endsWith('.localhost');
+        const allowedProtocol = isLocalTarget
+          ? url.protocol === 'http:' || url.protocol === 'https:'
+          : url.protocol === 'https:';
         if (!allowedProtocol || !isTrustedSubdomainHost(targetHost)) {
           return null;
         }
-        if (targetHost !== 'iveo.site') {
+        const isDefaultSameOriginInNode =
+          targetHost === 'iveo.site' || targetHost === 'localhost' || targetHost === '127.0.0.1';
+        if (!isDefaultSameOriginInNode) {
           externalAbsoluteTarget = url.toString();
         }
       }
@@ -103,5 +106,12 @@ export function safeRedirectPath(input: string | null | undefined): string | nul
     return null;
   }
 
-  return externalAbsoluteTarget || trimmed;
+  // Keep standard 512-char bound on regular routes while permitting OAuth 2.1 consent URLs up to 2048 chars
+  const maxAllowedLen = lowerPath === '/oauth/consent' ? 2048 : 512;
+  const finalValue = externalAbsoluteTarget || trimmed;
+  if (finalValue.length > maxAllowedLen) {
+    return null;
+  }
+
+  return finalValue;
 }
